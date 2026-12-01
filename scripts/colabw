@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Colab CLI wrapper. Account: $COLAB_ACCOUNT, else $COLAB_ACCOUNT_DEFAULT from local.env.
+# `new` gives up after ~50 s when no accelerator is available (user's rule: ~60 s max).
+# Each account gets its own session-state file (plus a per-site $COLAB_STATE_SUFFIX): the CLI prunes local sessions that
+# the *current* account's server does not list and rewrites the whole file, so a shared file loses other sessions.
+here=$(cd "$(dirname "$0")/.." && pwd); [ -f "$here/local.env" ] && . "$here/local.env"
+acct=${COLAB_ACCOUNT:-${COLAB_ACCOUNT_DEFAULT:?set COLAB_ACCOUNT_DEFAULT in local.env}}
+export GOOGLE_APPLICATION_CREDENTIALS=$HOME/colab_${acct}/adc.json
+if [ "${1:-}" = new ]; then
+  export COLAB_CLI_ASSIGN_RETRIES=${COLAB_CLI_ASSIGN_RETRIES:-1} COLAB_CLI_RETRY_BACKOFF=${COLAB_CLI_RETRY_BACKOFF:-10} COLAB_CLI_REQUEST_TIMEOUT=${COLAB_CLI_REQUEST_TIMEOUT:-20}
+fi
+exec colab --auth=adc --config "$HOME/.config/colab-cli/sessions_${acct}${COLAB_STATE_SUFFIX:-}.json" "$@"

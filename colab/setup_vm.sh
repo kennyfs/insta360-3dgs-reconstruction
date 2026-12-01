@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Common Colab VM setup (idempotent). Expects /content/rclone.conf, /content/xfer_key, /content/code.tar
+set -uo pipefail
+mkdir -p /root/.config/rclone && cp --update=none /content/rclone.conf /root/.config/rclone/rclone.conf; chmod 600 /root/.config/rclone/rclone.conf
+[ -x /usr/local/bin/rclone ] || (cd /tmp && curl -fsSL -o rc.zip https://downloads.rclone.org/rclone-current-linux-amd64.zip && unzip -oq rc.zip && cp rclone-*-linux-amd64/rclone /usr/local/bin/)
+mkdir -p /root/.ssh && cp /content/xfer_key /root/.ssh/xfer && chmod 600 /root/.ssh/xfer
+mkdir -p /content/code && tar xf /content/code.tar -C /content/code
+if [ "${NEED_DETECT:-0}" = 1 ]; then
+  python -c "import ultralytics" 2>/dev/null || pip install -q ultralytics open_clip_torch 2>&1 | tail -1
+  mkdir -p /content/models && [ -f /content/models/yolo11l-seg.pt ] || curl -fsSL -o /content/models/yolo11l-seg.pt https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11l-seg.pt
+fi
+python -c "import gsplat" 2>/dev/null || pip install -q gsplat==1.5.3 2>&1 | tail -1
+# restore gsplat JIT cache (built on L4, sm_89, torch 2.14.1+cu130, py3.13) to skip the ~270 s compile
+if [ ! -d /root/.cache/torch_extensions ] && nvidia-smi --query-gpu=name --format=csv,noheader | grep -q L4; then
+  rclone copy gd:work/env/torch_ext_gsplat_sm89.tgz /content/ -q 2>&1 | grep -v client_id; mkdir -p /root/.cache && tar xzf /content/torch_ext_gsplat_sm89.tgz -C /root/.cache
+fi
+echo SETUP_OK

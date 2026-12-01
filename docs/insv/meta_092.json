@@ -1,0 +1,651 @@
+{
+  "Metadata": {
+    "camera_type": "Insta360 ONE X2",
+    "fw_version": "v1.0.62_build2",
+    "file_type": "",
+    "offset": [
+      2.0,
+      1477.86,
+      1518.32,
+      1521.81,
+      -0.064,
+      -0.219,
+      -179.385,
+      1481.3,
+      4551.3,
+      1509.01,
+      0.02,
+      0.1,
+      -1.572,
+      6080.0,
+      3040.0,
+      3113.0
+    ],
+    "ip": "",
+    "creation_time": 0,
+    "export_time": 0,
+    "file_size": 167772160,
+    "total_time": 26,
+    "gps": "",
+    "orientation": "",
+    "user_options": null,
+    "gyro": {
+      "numbers": [
+        1.09716796875,
+        -0.06982421875,
+        0.064697265625,
+        -0.030892668291926384,
+        0.07669904083013535,
+        -0.07669904083013535
+      ],
+      "timestamp": 5495994
+    },
+    "hdr_state": "NotHdr",
+    "hdr_identifier": "",
+    "original_offset": [
+      2.0,
+      1477.86,
+      1518.32,
+      1521.81,
+      -0.064,
+      -0.219,
+      -179.385,
+      1481.3,
+      4551.3,
+      1509.01,
+      0.02,
+      0.1,
+      -1.572,
+      6080.0,
+      3040.0,
+      3113.0
+    ],
+    "trigger_source": "CameraButton",
+    "dimension": {
+      "x": 2880,
+      "y": 2880
+    },
+    "frame_rate": 30,
+    "image_translate": null,
+    "gamma_mode": "linear",
+    "thumbnail_gyro_index": null,
+    "first_frame_timestamp": 5495993,
+    "rolling_shutter_time": 23.516071319580078,
+    "file_group_info": {
+      "type": "VideoNormal",
+      "index": 0,
+      "identify": "",
+      "total": 0
+    },
+    "window_crop_info": {
+      "src_width": 3040,
+      "src_height": 3040,
+      "dst_width": 2880,
+      "dst_height": 2880,
+      "crop_offset_x": 0,
+      "crop_offset_y": 0
+    },
+    "gyro_timestamp": -6.0,
+    "is_has_gyro_timestamp": true,
+    "timelapse_interval": 0,
+    "gyro_calib": {
+      "numbers": [
+        -0.0107421875,
+        -0.059326171875,
+        0.010009765625,
+        -0.021305288720633885,
+        -0.0031957933080950826,
+        0.005326322180158471
+      ],
+      "unix_timestamp": 1644853241
+    },
+    "evo_status_mode": "UnknownStatusMode",
+    "evo_status_id": "",
+    "original_offset_3d": "",
+    "gps_sources": [],
+    "first_gps_timestamp": 5495993,
+    "orientation_calib": "",
+    "is_collected": false,
+    "recycle_time": 0,
+    "total_frames": 0,
+    "is_selfie": false,
+    "is_flowstate_online": false,
+    "is_dewarp": true,
+    "resolution_size": {
+      "x": 2880,
+      "y": 2880
+    },
+    "battery_type": "Thin",
+    "cam_posture": "CameraRotate0",
+    "fov_type": "FovTypeUltrawide",
+    "distance": 1.0,
+    "fov": 0.0,
+    "gyro_filter_type": "Akf",
+    "gyro_type": "InsdevImuType40609",
+    "media_data_rotate_angel": "MediaDataRotateAngle0",
+    "offset_v2": [
+      2.0,
+      1476.99,
+      1517.7,
+      1521.82,
+      -0.039,
+      -0.363,
+      -179.452,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      -0.15040322,
+      0.27000451,
+      -0.11158083,
+      6080.0,
+      3040.0,
+      41.0,
+      1480.07,
+      4551.82,
+      1509.01,
+      -0.003,
+      -0.061,
+      -1.505,
+      0.000266,
+      0.002403,
+      -0.021125,
+      1.0,
+      -0.1495796,
+      0.26886642,
+      -0.11102651,
+      6080.0,
+      3040.0,
+      41.0,
+      134144.0
+    ],
+    "offset_v3": [
+      2.0,
+      1.72859,
+      2317.19,
+      2317.23,
+      1514.38,
+      1520.75,
+      -0.02,
+      -0.404,
+      -179.479,
+      0.0,
+      0.0,
+      0.0,
+      0.22648303,
+      -0.12422904,
+      -1.02576697,
+      0.00036793,
+      0.00061662,
+      6080.0,
+      3040.0,
+      41.0,
+      1.72859,
+      2319.42,
+      2319.01,
+      4556.09,
+      1511.25,
+      0.004,
+      -0.365,
+      -1.471,
+      4.3e-05,
+      0.000453,
+      -0.020517,
+      0.25519976,
+      -0.30204922,
+      -0.71581972,
+      -0.00079722,
+      -0.00133009,
+      6080.0,
+      3040.0,
+      41.0,
+      199680.0
+    ],
+    "original_offset_v2": [
+      2.0,
+      1476.99,
+      1517.7,
+      1521.82,
+      -0.039,
+      -0.363,
+      -179.452,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      -0.15040322,
+      0.27000451,
+      -0.11158083,
+      6080.0,
+      3040.0,
+      41.0,
+      1480.07,
+      4551.82,
+      1509.01,
+      -0.003,
+      -0.061,
+      -1.505,
+      0.000266,
+      0.002403,
+      -0.021125,
+      1.0,
+      -0.1495796,
+      0.26886642,
+      -0.11102651,
+      6080.0,
+      3040.0,
+      41.0,
+      134144.0
+    ],
+    "original_offset_v3": [
+      2.0,
+      1.72859,
+      2317.19,
+      2317.23,
+      1514.38,
+      1520.75,
+      -0.02,
+      -0.404,
+      -179.479,
+      0.0,
+      0.0,
+      0.0,
+      0.22648303,
+      -0.12422904,
+      -1.02576697,
+      0.00036793,
+      0.00061662,
+      6080.0,
+      3040.0,
+      41.0,
+      1.72859,
+      2319.42,
+      2319.01,
+      4556.09,
+      1511.25,
+      0.004,
+      -0.365,
+      -1.471,
+      4.3e-05,
+      0.000453,
+      -0.020517,
+      0.25519976,
+      -0.30204922,
+      -0.71581972,
+      -0.00079722,
+      -0.00133009,
+      6080.0,
+      3040.0,
+      41.0,
+      199680.0
+    ],
+    "focus_sensor": "All",
+    "expect_output_type": "Default",
+    "timelapse_interval_in_millisecond": false,
+    "photo_rot": [
+      -0.9990344047546387,
+      0.0419575572013855,
+      -0.013045374304056168,
+      -0.04245855659246445,
+      -0.9982631206512451,
+      0.0408482700586319,
+      -0.011308819055557251,
+      0.0413627102971077,
+      0.9990801811218262
+    ],
+    "audio_mode": "AudioModeStereo",
+    "is_raw_gyro": false,
+    "raw_capture_type": 0,
+    "pts_type": 0,
+    "gyro_cfg_info": null,
+    "offset_states": "Common",
+    "pano_record_type": "Unknown",
+    "pano_record_multi_track_order": "Unknown",
+    "cooling_shell_selected_state": "Unknown",
+    "cooling_shell_algo_state": "None",
+    "offset_v6": "",
+    "original_offset_v6": "",
+    "stream_type": "Unknown",
+    "capture_offset_version": "Unknown"
+  },
+  "Lens": {
+    "Data": {
+      "calibrated_by": "Insta360",
+      "camera_brand": "Insta360",
+      "camera_model": "ONE X2",
+      "calib_dimension": {
+        "w": 2880,
+        "h": 2880
+      },
+      "orig_dimension": {
+        "w": 2880,
+        "h": 2880
+      },
+      "output_dimension": {
+        "w": 2880,
+        "h": 1620
+      },
+      "frame_readout_time": 23.516071319580078,
+      "official": true,
+      "asymmetrical": true,
+      "fisheye_params": {
+        "camera_matrix": [
+          [
+            2317.19,
+            0.0,
+            1434.38
+          ],
+          [
+            0.0,
+            2317.23,
+            1440.75
+          ],
+          [
+            0.0,
+            0.0,
+            1.0
+          ]
+        ],
+        "distortion_coeffs": [
+          0.22648303,
+          -0.12422904,
+          -1.02576697,
+          0.00036793,
+          0.00061662,
+          1.72859
+        ]
+      },
+      "distortion_model": "insta360",
+      "sync_settings": {
+        "initial_offset": 0,
+        "initial_offset_inv": false,
+        "search_size": 0.3,
+        "max_sync_points": 5,
+        "every_nth_frame": 1,
+        "time_per_syncpoint": 0.5,
+        "do_autosync": false
+      },
+      "calibrator_version": "---"
+    },
+    "Rig": {
+      "brand": "Insta360",
+      "model": "ONE X2",
+      "projection": {
+        "kind": {
+          "Rig": {
+            "cameras": [
+              {
+                "picture": {
+                  "input": 0,
+                  "rect": null
+                },
+                "intrinsics": {
+                  "model": {
+                    "Mei": {
+                      "xi": 1.72859,
+                      "dist": {
+                        "BrownV3": {
+                          "k": [
+                            0.22648303,
+                            -0.12422904,
+                            -1.02576697
+                          ],
+                          "p": [
+                            0.00036793,
+                            0.00061662
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "calib_dim": [
+                    2880,
+                    2880
+                  ],
+                  "focal": [
+                    2317.19,
+                    2317.23
+                  ],
+                  "centre": [
+                    1434.38,
+                    1440.75
+                  ],
+                  "skew": 0.0,
+                  "thermal": null
+                },
+                "calib_to_picture": {
+                  "a": [
+                    [
+                      1.0003473428273706,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      1.0003473428273706
+                    ]
+                  ],
+                  "t": [
+                    0.0,
+                    0.0
+                  ]
+                },
+                "mirror": false,
+                "rotation": {
+                  "w": -0.7038797420712156,
+                  "x": 0.002381404090489925,
+                  "y": -0.002605558143830741,
+                  "z": -0.7103103889730713
+                },
+                "translation": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "fov_limit": 1.7453292519943295,
+                "image_circle": {
+                  "centre": [
+                    1438.32,
+                    1441.81
+                  ],
+                  "radius": 1477.86
+                },
+                "masks": [],
+                "blend": {
+                  "limit": 1.7453292519943295,
+                  "width": 0.0
+                },
+                "photometric": null,
+                "readout": {
+                  "time_us": 23516.071319580078,
+                  "direction": "TopDown"
+                },
+                "eye": null
+              },
+              {
+                "picture": {
+                  "input": 1,
+                  "rect": null
+                },
+                "intrinsics": {
+                  "model": {
+                    "Mei": {
+                      "xi": 1.72859,
+                      "dist": {
+                        "BrownV3": {
+                          "k": [
+                            0.25519976,
+                            -0.30204922,
+                            -0.71581972
+                          ],
+                          "p": [
+                            -0.00079722,
+                            -0.00133009
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "calib_dim": [
+                    2880,
+                    2880
+                  ],
+                  "focal": [
+                    2319.42,
+                    2319.01
+                  ],
+                  "centre": [
+                    1436.0900000000001,
+                    1431.25
+                  ],
+                  "skew": 0.0,
+                  "thermal": null
+                },
+                "calib_to_picture": {
+                  "a": [
+                    [
+                      1.0003473428273706,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      1.0003473428273706
+                    ]
+                  ],
+                  "t": [
+                    0.0,
+                    0.0
+                  ]
+                },
+                "mirror": false,
+                "rotation": {
+                  "w": 0.002248191172544019,
+                  "x": 0.7161217731312051,
+                  "y": -0.6979680932530854,
+                  "z": 0.00225665339008202
+                },
+                "translation": [
+                  4.3e-05,
+                  0.000453,
+                  -0.020517
+                ],
+                "fov_limit": 1.7453292519943295,
+                "image_circle": {
+                  "centre": [
+                    1431.3000000000002,
+                    1429.01
+                  ],
+                  "radius": 1481.3
+                },
+                "masks": [],
+                "blend": {
+                  "limit": 1.7453292519943295,
+                  "width": 0.0
+                },
+                "photometric": null,
+                "readout": {
+                  "time_us": 23516.071319580078,
+                  "direction": "TopDown"
+                },
+                "eye": null
+              }
+            ],
+            "blend": "Feather",
+            "convergence_m": null
+          }
+        },
+        "pose": {
+          "w": 1.0,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "stereo": {
+          "layout": "Mono",
+          "view": "Packed",
+          "primary_eye": "None",
+          "baseline_um": 0,
+          "disparity": null,
+          "hfov_deg": null
+        },
+        "initial_view": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "imu_from_rig": {
+          "w": 1.0,
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0
+        }
+      },
+      "pictures": [
+        {
+          "VideoTrack": 0
+        },
+        {
+          "VideoTrack": 1
+        }
+      ],
+      "variants": [],
+      "projection_kind": null,
+      "siblings": [],
+      "audio_source": null,
+      "vendor": {
+        "Insta360": {
+          "lens_types": [
+            41,
+            41
+          ],
+          "bullet_time": false,
+          "offset_state": "Common",
+          "cooling_shell_selected_state": "Unknown",
+          "cooling_shell_algo_state": "None",
+          "imu_turn_ypr": [
+            -0.02,
+            -0.404,
+            -179.479
+          ]
+        }
+      }
+    }
+  },
+  "AAAData_first3": [
+    {
+      "t": 5494652.0,
+      "v": {
+        "ev_target": 9.617606496807937e-27,
+        "exp_time": 0.26874375343322754,
+        "data_stat": 471544089,
+        "luma_wg_grid": 17,
+        "luma_wg_y": 10,
+        "sum_wg_y": 12,
+        "iso_value": 101
+      }
+    },
+    {
+      "t": 5490112.0,
+      "v": {
+        "ev_target": 1.0084170964537465e-20,
+        "exp_time": 0.3009929955005646,
+        "data_stat": 203239192,
+        "luma_wg_grid": 16,
+        "luma_wg_y": 10,
+        "sum_wg_y": 10,
+        "iso_value": 100
+      }
+    },
+    {
+      "t": 5490244.0,
+      "v": {
+        "ev_target": 1.0190050082944252e-20,
+        "exp_time": 0.3009929955005646,
+        "data_stat": 203239192,
+        "luma_wg_grid": 16,
+        "luma_wg_y": 10,
+        "sum_wg_y": 10,
+        "iso_value": 100
+      }
+    }
+  ]
+}

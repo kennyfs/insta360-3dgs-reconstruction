@@ -1,0 +1,25 @@
+# keep the repo tiny: no media, no data
+*.insv
+*.lrv
+*.mp4
+*.tar
+*.zip
+*.ply
+*.splat
+*.spz
+*.sog
+data/
+scratch/
+__pycache__/
+.venv/
+
+# private / local-only (see scripts/privacy_check.sh)
+local/
+local.env
+vm.env
+data_inventory/photos.csv
+docs/brief_chat.md
+docs/brief_prompt.md
+docs/KAIGAKE_PROMPT.md
+reports/
+.nfs*
