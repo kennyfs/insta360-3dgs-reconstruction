@@ -204,6 +204,32 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   `rclone copyto` and `--tpslimit` (it retries) rather than streaming `rcat`. Colab jobs fall back to rsync-pulling from
   the workstation's xfer directory.
 
+
+### Privacy exclusions at Kaigake (people and a room)
+- **People: a verified allowlist, not a classifier threshold.** At a site with few visitors, most YOLO hits (conf 0.2)
+  are furniture, bags, tarps, plush toys, standees and posters, and the CLIP real-vs-drawn scores call photographic
+  objects "real" (≈1.0). No threshold on CLIP (v1/v2/v3 prompts, B-32 or L-14) or YOLO confidence separates them
+  from the true cases (a poster scored 0.89 conf, a real reflection 0.56).
+  The workflow that worked:
+  1. Ask the user which real people appear. Here: the photographer, the photographer's reflections, and one staff member.
+  2. `scripts/review_people.py ROOT OUT --tracks --chrono` builds one tile per track of non-zone detections (505 tracks, 8 sheets).
+  3. Write the true events to `data_inventory/people_allow.json` (views, frame range, optional box, optional
+     `max_nadir_deg` for the photographer's own feet near the rig's down axis).
+  4. Compose with `person_masks2.py --mode compose --zone_cond 0.3 --allow data_inventory/people_allow.json`.
+     Zone instances (the photographer's head and backpack) are always masked. Outside the zone, only allowlisted
+     events are masked.
+  Missing a faint reflection leaves a small ghost. Masking a standee in most of its frames deletes it from the model,
+  which is what the user complained about.
+- **A room in use (the staff room) is not modelled at all.** `scripts/room_exclude.py`:
+  1. `probe` builds the corridor frame and suggests the wall offset.
+  2. `make` defines the room box.
+  3. `masks` writes fail-closed exclusion masks: the whole box footprint, in every image that observes an SfM point
+     inside the box, plus neighbours. Compose takes them with `--extra DIR`.
+  4. `points` drops the initial points inside the box.
+  5. `ply` drops the trained Gaussians inside the box.
+  The guarantee comes from the masks, not from step 5: Gaussians on the glass plane can carry the interior's colours.
+  Before sharing anything near the room, check renders from training poses and from novel views straight through the glass.
+
 ## 4. Open issues and next steps
 
 - Will cross-segment links come from the vocab tree alone? The fallback is CLIP or DINO retrieval, or extra pairs.

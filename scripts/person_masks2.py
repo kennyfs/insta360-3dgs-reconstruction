@@ -122,6 +122,10 @@ def allowed(v, f, b):
             continue
         if "box" in e and not (e["box"][0] <= cx <= e["box"][2] and e["box"][1] <= cy <= e["box"][3]):
             continue
+        if "max_nadir_deg" in e:  # photographer's own feet / hands: box centre within this angle of the rig's down axis
+            d = np.array([(cx - vr.c) / vr.f, (cy - vr.c) / vr.f, 1.0]) @ vr.R_rv[v].T
+            if np.degrees(np.arccos(np.clip(d[1] / np.linalg.norm(d), -1, 1))) > e["max_nadir_deg"]:
+                continue
         return True
     return False
 

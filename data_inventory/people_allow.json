@@ -1,0 +1,17 @@
+[
+ {"note": "start: photographer handles the camera (back, face, finger)", "views": ["*"], "f0": 0, "f1": 216},
+ {"note": "end: photographer's hands, legs, face", "views": ["*"], "f0": 10920, "f1": 99999},
+ {"note": "photographer's own feet, legs, hands near the rig's down axis", "views": ["L1C", "L1L", "L1D"], "f0": 0, "f1": 99999, "max_nadir_deg": 62},
+ {"note": "hands on the staircase", "views": ["L1C", "L1R"], "f0": 8064, "f1": 8160},
+ {"note": "reflection in window glass (silhouette with glasses)", "views": ["L0R"], "f0": 3192, "f1": 3360},
+ {"note": "reflection in a glass door at the end of the corridor (tiny)", "views": ["L0D"], "f0": 1415, "f1": 1430},
+ {"note": "reflection in glass, seen backwards", "views": ["L1C", "L1R", "L1U"], "f0": 3984, "f1": 4020},
+ {"note": "reflection in window glass", "views": ["L0R"], "f0": 4400, "f1": 4430},
+ {"note": "photographer's arm at the frame edge", "views": ["L1U"], "f0": 4520, "f1": 4530},
+ {"note": "photographer's arm at the frame edge", "views": ["L1U"], "f0": 5016, "f1": 5028},
+ {"note": "staff room seen through glass (also excluded as a room)", "views": ["*"], "f0": 6000, "f1": 6216},
+ {"note": "mirror reflection", "views": ["L0R"], "f0": 6696, "f1": 6756},
+ {"note": "mirror reflection", "views": ["L0R"], "f0": 9840, "f1": 9864},
+ {"note": "mirror reflection", "views": ["L1R"], "f0": 10416, "f1": 10452},
+ {"note": "mirror reflection", "views": ["L0R"], "f0": 10872, "f1": 10896}
+]

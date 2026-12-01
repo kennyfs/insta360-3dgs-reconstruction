@@ -23,6 +23,10 @@ ap.add_argument("--zone_test", type=float, default=0.3)
 ap.add_argument("--per_sheet", type=int, default=64)
 ap.add_argument("--fps", type=float, default=24.0)
 ap.add_argument("--chrono", action="store_true", help="order by view and time instead of score")
+ap.add_argument("--tracks", action="store_true", help="link detections into tracks (same view, gap <= --gap frames, "
+                "centre within --link_px) and show one tile per track (its best-scoring detection)")
+ap.add_argument("--gap", type=int, default=30)
+ap.add_argument("--link_px", type=float, default=200)
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 rows = []
@@ -53,6 +57,35 @@ for v in a.views.split(","):
             fr = int(os.path.basename(f).split("_")[1].split(".")[0])
             rows.append({"view": v, "frame": fr, "t": round(fr / a.fps, 2), "conf": round(c, 3), "p": round(p, 3),
                          "box": [round(t) for t in b], "img": os.path.basename(f)[:-5]})
+if a.tracks:
+    rows.sort(key=lambda r: (r["view"], r["frame"]))
+    tracks = []
+    for r in rows:
+        cx, cy = (r["box"][0] + r["box"][2]) / 2, (r["box"][1] + r["box"][3]) / 2
+        best = None
+        for tr in tracks[::-1]:
+            if tr["view"] != r["view"] or r["frame"] - tr["f1"] > a.gap:
+                continue
+            lx, ly = tr["last_c"]
+            if np.hypot(cx - lx, cy - ly) <= a.link_px:
+                best = tr
+                break
+        if best is None:
+            best = {"view": r["view"], "f0": r["frame"], "f1": r["frame"], "n": 0, "rep": r, "last_c": (cx, cy),
+                    "u": list(r["box"])}
+            tracks.append(best)
+        best["f1"], best["n"], best["last_c"] = r["frame"], best["n"] + 1, (cx, cy)
+        best["u"] = [min(best["u"][0], r["box"][0]), min(best["u"][1], r["box"][1]),
+                     max(best["u"][2], r["box"][2]), max(best["u"][3], r["box"][3])]
+        if r["p"] * r["conf"] > best["rep"]["p"] * best["rep"]["conf"]:
+            best["rep"] = r
+    reps = []
+    for tr in tracks:
+        r = dict(tr["rep"])
+        r.update({"track_f0": tr["f0"], "track_f1": tr["f1"], "track_n": tr["n"], "track_box": tr["u"]})
+        reps.append(r)
+    rows = reps
+    print(f"{len(rows)} tracks")
 rows.sort(key=(lambda r: (r["view"], r["frame"])) if a.chrono else (lambda r: -r["p"]))
 for k, r in enumerate(rows):
     r["id"] = k
@@ -74,7 +107,8 @@ for s in range(0, len(rows), a.per_sheet):
         t = np.zeros((TS + 34, TS, 3), np.uint8)
         t[:cr.shape[0], :cr.shape[1]] = cr
         cv2.putText(t, f"#{r['id']} {r['view']} {r['t']:.1f}s", (2, TS + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
-        cv2.putText(t, f"c{r['conf']:.2f} p{r['p']:.2f}", (2, TS + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
+        extra = f" n{r['track_n']} {r['track_f0'] / a.fps:.0f}-{r['track_f1'] / a.fps:.0f}s" if "track_n" in r else ""
+        cv2.putText(t, f"c{r['conf']:.2f} p{r['p']:.2f}{extra}", (2, TS + 30), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 255, 255), 1)
         tiles.append(t)
     while len(tiles) % 8:
         tiles.append(np.zeros_like(tiles[0]))
