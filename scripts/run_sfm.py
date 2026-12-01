@@ -193,6 +193,21 @@ if "match" in steps:
         log["match_extra_s"] = time.time() - t
         print("match extra", log["match_extra_s"], flush=True)
 
+if "extra" in steps:  # only match --extra_pairs (e.g. to strengthen a weak link), same options as "match"
+    t = tic()
+    mo = pycolmap.FeatureMatchingOptions()
+    mo.num_threads = a.match_threads or max(1, a.threads // 2)
+    mo.use_gpu = False
+    mo.skip_image_pairs_in_same_frame = True
+    vo = pycolmap.TwoViewGeometryOptions()
+    vo.filter_stationary_matches = True
+    ip = pycolmap.ImportedPairingOptions()
+    ip.match_list_path = a.extra_pairs
+    pycolmap.match_image_pairs(db_path, matching_options=mo, pairing_options=ip, verification_options=vo,
+                               device=pycolmap.Device.cpu)
+    log["match_extra_s"] = time.time() - t
+    print("match extra", log["match_extra_s"], flush=True)
+
 if "map" in steps:
     t = tic()
     sp = os.path.join(a.out, f"sparse_{a.mapper}")

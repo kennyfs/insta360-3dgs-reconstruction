@@ -3,7 +3,8 @@
 # floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
 # Env: RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
 #      substrings for smoke runs), EXTRA (more simple_trainer flags), EVAL ("7000 20000 STEPS").
-# Inputs on Drive: gk:work/kai/views_L0.tar, views_L1.tar (images/, valid/), gk:work/kai/train_$RUN/{scene.json,points.npy,masks_train.tar}
+# Inputs on Drive (fallback: rsync from $WS:kai/): views_L0.tar, views_L1.tar (images/, valid/), train_$RUN/{scene.json,points.npy,masks_train.tar,room.json}
+# room.json (optional, scene coords): Gaussians inside are dropped before the renders (privacy exclusion, scripts/room_exclude.py).
 # Outputs: $WS_SSH:kai/out_$RUN/ (stats, renders, pruned PLY, transform), gk:work/kai/out_$RUN/ (same + checkpoint)
 # Log: /content/kai_chain_$RUN.log (trainer log: /content/kai_train_$RUN.log)
 set -uo pipefail
@@ -17,9 +18,13 @@ LOG=/content/kai_chain_$RUN.log
   bash /content/code/colab/setup_vm.sh
   mkdir -p $D
   for g in L0 L1; do
-    [ -d $D/images/${g}C ] || { rclone copy gk:work/kai/views_$g.tar /content/ -q --multi-thread-streams 8 2>&1 | grep -v client_id; tar xf /content/views_$g.tar -C $D && rm /content/views_$g.tar; }
+    [ -d $D/images/${g}C ] && continue
+    rclone copy gk:work/kai/views_$g.tar /content/ -q --multi-thread-streams 8 2>&1 | grep -v client_id
+    [ -s /content/views_$g.tar ] || { echo "views_$g not on Drive, rsync from the workstation"; rsync -a $WS:kai/views_$g.tar /content/; }
+    tar xf /content/views_$g.tar -C $D && rm /content/views_$g.tar
   done
   rclone copy gk:work/kai/train_$RUN $D -q 2>&1 | grep -v client_id
+  [ -s $D/masks_train.tar ] && [ -s $D/scene.json ] || { echo "train_$RUN not on Drive, rsync from the workstation"; rsync -a $WS:kai/train_$RUN/ $D/; }
   cd $D && rm -rf masks_train && tar xf masks_train.tar && rm masks_train.tar
   echo "images $(find $D/images -name '*.jpg' | wc -l), masks $(find $D/masks_train -name '*.png' | wc -l)"; el data
   cd /content/code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
@@ -34,6 +39,16 @@ import json, sys, numpy as np, torch
 ck = torch.load(sys.argv[1], map_location="cpu", weights_only=False); T = np.array(json.load(open(sys.argv[2]))["transform"])
 s = float(np.cbrt(np.linalg.det(T[:3, :3]))); c = (-T[:3, 3] / s).tolist()
 keep = torch.load(sys.argv[3])["max"] >= float(sys.argv[4])
+import os
+rp = os.path.join(os.path.dirname(os.path.dirname(sys.argv[5])), "kd", "room.json")
+if os.path.exists(rp):  # privacy: drop Gaussians inside the excluded room (box in scene coords; ckpt is in training coords)
+    room = json.load(open(rp)); o = np.array(room["origin"]); A = np.stack([room["u"], room["v"], room["z"]])
+    xs = ck["splats"]["means"].numpy().astype(np.float64) / s + np.array(c)
+    loc = (xs - o) @ A.T
+    lo = np.array([room["u_range"][0], room["v_range"][0], room["z_range"][0]]); hi = np.array([room["u_range"][1], room["v_range"][1], room["z_range"][1]])
+    inside = torch.from_numpy(np.all((loc >= lo) & (loc <= hi), axis=1))
+    print("room exclusion: dropped", int((keep & inside).sum()), "Gaussians inside the room box")
+    keep &= ~inside
 torch.save({"step": ck["step"], "splats": {k: v[keep] for k, v in ck["splats"].items()}, "norm": {"c": c, "s": s}}, sys.argv[5])
 print("pruned ckpt kept", int(keep.sum()), "of", int(keep.numel()))
 PY

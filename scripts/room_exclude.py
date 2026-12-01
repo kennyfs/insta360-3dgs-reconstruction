@@ -111,13 +111,21 @@ def cmd_probe(a):
     ds = np.array(Dside).mean(0)
     if ds @ N < 0:
         N = -N
-    P = tr(np.array([p.xyz for p in r.points3D.values()]))
+    pts = list(r.points3D.values())
+    P = tr(np.array([p.xyz for p in pts]))
     loc = (P - o) @ np.stack([U, N, Z]).T
+    hl = np.zeros(len(P), bool)
+    if a.highlight:
+        h0, h1 = [float(x) for x in a.highlight.split(",")]
+        ids = {img.image_id for img in r.images.values()
+               if img.name.startswith(a.side_view + "/") and h0 <= fnum(img.name) / a.fps <= h1}
+        hl = np.array([any(e.image_id in ids for e in p.track.elements) for p in pts])
     Lc = (C - o) @ np.stack([U, N, Z]).T
     L = Lc[:, 0].max() - Lc[:, 0].min()
     sel = (loc[:, 0] > Lc[:, 0].min() - 0.5 * L) & (loc[:, 0] < Lc[:, 0].max() + 0.5 * L) & (np.abs(loc[:, 1]) < 1.5 * L)
     zc = Lc[:, 2].mean()
-    band = sel & (loc[:, 2] > zc - 2 * L) & (loc[:, 2] < zc + 2 * L)
+    zl, zh = ([float(x) for x in a.zband.split(",")] if a.zband else (-2 * L, 2 * L))
+    band = sel & (loc[:, 2] > zc + zl) & (loc[:, 2] < zc + zh)
     hv, ev = np.histogram(loc[band, 1], bins=np.linspace(0, 1.5 * L, 151))
     mid = (ev[:-1] + ev[1:]) / 2
     ok = mid > 0.05 * L
@@ -125,6 +133,8 @@ def cmd_probe(a):
     os.makedirs(a.out, exist_ok=True)
     fig, ax = plt.subplots(1, 3, figsize=(24, 8), gridspec_kw={"width_ratios": [1.3, 1.3, 0.8]})
     sc = ax[0].scatter(loc[band, 0], loc[band, 1], c=loc[band, 2] - zc, s=0.5, cmap="coolwarm", vmin=-L / 2, vmax=L / 2)
+    hb = band & hl
+    ax[0].scatter(loc[hb, 0], loc[hb, 1], c="k", s=1.5)
     ax[0].plot(Lc[:, 0], Lc[:, 1], "k-", lw=1)
     for k in range(0, len(ts), max(1, len(ts) // 12)):
         ax[0].annotate(f"{ts[k]:.0f}s", Lc[k, :2], fontsize=8)
@@ -179,10 +189,21 @@ def cmd_masks(a):
     flag_frames = {fnum(nm) for nm in flagged}
     o, A = box_frame(room)
     cen = corners(room).mean(0)
-    out, inside_cams, rows = 0, [], []
+    # in-box points per image (for the hull mode)
+    pts_of = {}
+    for k, ok in zip(pid, ins):
+        if ok:
+            for e in r.points3D[k].track.elements:
+                pts_of.setdefault(name_of[e.image_id], []).append(k)
+    Pd = dict(zip(pid, P))
+    by_vk = {}
+    for nm, ks in pts_of.items():
+        by_vk.setdefault(nm.split("/")[0], []).append((fnum(nm), ks))
+    out, inside_cams, rows, modes = 0, [], [], {"footprint": 0, "hull": 0, "other_floor": 0}
     for f in frames:
         v, k = f["view"], fnum(f["image"])
         w2c = np.array(f["w2c"]); Cc = -w2c[:3, :3].T @ w2c[:3, 3]
+        cl = A @ (Cc - o)
         if inside(Cc[None], room)[0]:
             inside_cams.append(f["image"])
         if v in sfm_views:
@@ -191,11 +212,31 @@ def cmd_masks(a):
             fl = any(abs(k - j) <= a.near_frames for j in flag_frames)
         if not fl or np.linalg.norm(Cc - cen) > a.max_dist:
             continue
-        hull = project_box(room, w2c, f["K"], f["w"], f["h"])
-        if hull is None:
-            continue
+        if cl[2] > room["z_range"][1] + 0.3 or cl[2] < room["z_range"][0] - 0.3:
+            modes["other_floor"] += 1
+            continue  # another floor: the room is behind a floor/ceiling
         m = np.zeros((f["h"], f["w"]), np.uint8)
-        cv2.fillPoly(m, [np.round(hull).astype(np.int32)], 255)
+        if cl[1] < room["v_range"][0]:  # in front of the glass wall (corridor side): whole footprint, fail closed
+            hull = project_box(room, w2c, f["K"], f["w"], f["h"])
+            if hull is None:
+                continue
+            cv2.fillPoly(m, [np.round(hull).astype(np.int32)], 255)
+            mode = "footprint"
+        else:  # beside/behind the room (e.g. an adjacent room seeing in through a door): hull of observed in-box points
+            ks = [kk for (j, kl) in by_vk.get(v, []) if abs(j - k) <= a.near_frames for kk in kl]
+            if not ks:
+                continue
+            X = np.array([Pd[kk] for kk in set(ks)])
+            pc = X @ w2c[:3, :3].T + w2c[:3, 3]
+            pc = pc[pc[:, 2] > 0.05]
+            if len(pc) < 3:
+                continue
+            fx, fy, cx, cy = f["K"]
+            uv = np.stack([fx * pc[:, 0] / pc[:, 2] + cx, fy * pc[:, 1] / pc[:, 2] + cy], 1).astype(np.float32)
+            cv2.fillPoly(m, [np.round(cv2.convexHull(uv).reshape(-1, 2)).astype(np.int32)], 255)
+            m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * a.hull_dilate + 1, 2 * a.hull_dilate + 1)))
+            mode = "hull"
+        modes[mode] += 1
         if a.dilate > 0:
             m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * a.dilate + 1, 2 * a.dilate + 1)))
         if not m.any():
@@ -204,12 +245,12 @@ def cmd_masks(a):
         cv2.imwrite(os.path.join(a.out, v, os.path.basename(f["image"]) + ".png"), m)
         out += 1
         rows.append({"image": f["image"], "t": round(k / a.fps, 2), "frac": round(float(m.mean() / 255), 4),
-                     "n_inside_obs": n_obs.get(f["image"], 0)})
+                     "n_inside_obs": n_obs.get(f["image"], 0), "mode": mode})
     json.dump({"room": room, "n_masks": out, "inside_cams": inside_cams, "images": rows},
               open(os.path.join(a.out, "room_masks.json"), "w"), indent=1)
     ts = sorted({rw["t"] for rw in rows})
     print(f"masks written: {out}; time span {ts[0] if ts else None}-{ts[-1] if ts else None} s; "
-          f"cameras inside the box: {len(inside_cams)}")
+          f"cameras inside the box: {len(inside_cams)}; modes {modes}")
     if inside_cams:
         print("WARNING: cameras inside the box (did the video enter the room?):", inside_cams[:10], file=sys.stderr)
 
@@ -242,12 +283,15 @@ sp = ap.add_subparsers(dest="cmd", required=True)
 p = sp.add_parser("probe"); p.add_argument("model"); p.add_argument("T"); p.add_argument("out")
 p.add_argument("--t0", type=float, required=True); p.add_argument("--t1", type=float, required=True)
 p.add_argument("--side_view", default="L1R"); p.add_argument("--ref", default="L1C"); p.add_argument("--fps", type=float, default=24.0)
+p.add_argument("--zband", default="", help="lo,hi: keep points with z - cam z in this range (e.g. one floor)")
+p.add_argument("--highlight", default="", help="t0,t1: draw in black the points seen by --side_view in this time window")
 p = sp.add_parser("make"); p.add_argument("probe"); p.add_argument("room_out")
 p.add_argument("--u", required=True); p.add_argument("--v", required=True); p.add_argument("--z", required=True)
 p.add_argument("--note", default="")
 p = sp.add_parser("masks"); p.add_argument("scene"); p.add_argument("room"); p.add_argument("model"); p.add_argument("T")
 p.add_argument("out"); p.add_argument("--near_frames", type=int, default=12); p.add_argument("--max_dist", type=float, default=15.0)
 p.add_argument("--dilate", type=int, default=12); p.add_argument("--fps", type=float, default=24.0)
+p.add_argument("--hull_dilate", type=int, default=40)
 p = sp.add_parser("points"); p.add_argument("inp"); p.add_argument("room"); p.add_argument("outp")
 p.add_argument("--margin", type=float, default=0.05)
 p = sp.add_parser("ply"); p.add_argument("inp"); p.add_argument("room"); p.add_argument("outp")
