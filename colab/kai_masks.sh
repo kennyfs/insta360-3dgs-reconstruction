@@ -11,6 +11,7 @@ export T=/content RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o Str
 NEED_DETECT=1 NO_GSPLAT=1 bash /content/code/colab/setup_vm.sh
 s=$(date +%s); mkdir -p /content/kai
 rclone copy gk:work/kai/views_$G.tar /content/ -q --multi-thread-streams 8 2>&1 | grep -v client_id
+[ -s /content/views_$G.tar ] || { echo "not on Drive, rsync from the workstation"; rsync -a "${WS_SSH:?}:kai/views_$G.tar" /content/; }
 tar xf /content/views_$G.tar -C /content/kai && rm /content/views_$G.tar
 V=$(ls /content/kai/images | grep "^$G" | paste -sd,)
 echo "[pull $(( $(date +%s)-s ))s] views $V: $(find /content/kai/images -name '*.jpg' | wc -l) images"

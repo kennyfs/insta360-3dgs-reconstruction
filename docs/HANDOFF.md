@@ -168,6 +168,38 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
 - Scope: cover everything that was captured, not only the areas the user named.
 - Scale and gravity references, such as corridor lengths from public sources (`docs/reference.md`).
 
+## 3b. Kaigake (second site): what differed from Toyosato
+
+- **Input.** One take, `VID_20260628_120306_{00,10}_371.insv`: **24 fps**, 459 s, GOP 12 (Toyosato: 29.97/25 fps, GOP 16).
+  Same camera and factory calibration as Toyosato. All indoors, two floors linked once by a staircase (318–345 s).
+  Six indoor ONE X2 panoramas (already stitched equirects, 6080×3040) of two 2F rooms; three outdoor ones (not used).
+- **Mounting.** The camera sits on a pole on the photographer's backpack, above and behind the head, tilted about
+  40–50° from the Toyosato hold. L0D looks forward and roughly level, over the back of the head. L1D looks down at the
+  backpack and shoulders, and L1C sometimes catches the feet.
+  - Consequences: rig +y is not world down, so use `gravity_align.py --init pca` (smallest principal axis of the camera
+    path) instead of the camera-y prior. Fly-throughs and the viewer use the forward view `L0D` instead of `L1C`.
+- **Photographer masks.** YOLO finds the head in L0D in 96% of frames, but finds the backpack in L1D in only 41%, and CLIP
+  scores it low (median p 0.27). The Toyosato rule ("box in ≥ 50% of frames → always mask") masked 0% of L1D.
+  - New `person_masks2.py --zone_cond 0.3`: always mask the pixels covered by photographer instances in ≥ 30% of the
+    frames where the photographer was detected. L1D always-masked: 0 → 18%.
+- **SfM without waiting for full detection.** Run CPU YOLO+CLIP on every 10th frame (1,390 images, 6 workers × 4 threads,
+  about 200 s, about 7 img/s, comparable to an L4). `scripts/sfm_masks.py` then builds conservative per-view masks
+  (photographer zone, nadir cone and the subsample's people), so SfM starts while Colab runs full detection.
+- **SfM views and pairs.**
+  - Views: L1C,L0C,L0L,L0R,L0D,L1L,L1R,L1U (L1D is the backpack, L0U points straight up).
+  - Retrieval: a single take has no cross-segment links, and revisits compete with temporal neighbours in the
+    vocab-tree top-k. `run_sfm.py --vocab_min_gap 240 --vocab_keep 6` takes 40 candidates per query, drops those less
+    than 10 s apart and keeps 6. Query views are the level and side views L0D,L1U,L0L,L0R,L1L,L1R.
+- **Faster view rendering.** `render_views.py --chunk i/n` seeks to the chunk's keyframe and pairs the two lenses by pts.
+  Its output is bit-identical to decoding from the start. Six chunks with `--dec_threads 2 --cv_threads 1` render
+  13,860 views in about 5 min. Keep systemd `TasksMax` ≥ 200: at 120, PyAV thread creation failed with EAGAIN.
+- **Colab.** L4 was often unavailable on both accounts. For detection, T4 gives about the same throughput per CU
+  (3.4 img/s at 1.24 CU/h, against 6.7 img/s at 2.33 CU/h). A second concurrent session on one account was refused,
+  so run the view groups one after another on the same VM.
+- **Drive.** rclone's shared client_id can hit a project-wide 403 `rateLimitExceeded`. Upload big files with
+  `rclone copyto` and `--tpslimit` (it retries) rather than streaming `rcat`. Colab jobs fall back to rsync-pulling from
+  the workstation's xfer directory.
+
 ## 4. Open issues and next steps
 
 - Will cross-segment links come from the vocab tree alone? The fallback is CLIP or DINO retrieval, or extra pairs.

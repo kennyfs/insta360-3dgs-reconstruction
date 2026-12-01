@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Kaigake one-shot job on a Colab L4: pull data from Drive -> train (official gsplat MCMC + visible_adam) ->
+# floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
+# Env: RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
+#      substrings for smoke runs), EXTRA (more simple_trainer flags), EVAL ("7000 20000 STEPS").
+# Inputs on Drive: gk:work/kai/views_L0.tar, views_L1.tar (images/, valid/), gk:work/kai/train_$RUN/{scene.json,points.npy,masks_train.tar}
+# Outputs: $WS_SSH:kai/out_$RUN/ (stats, renders, pruned PLY, transform), gk:work/kai/out_$RUN/ (same + checkpoint)
+# Log: /content/kai_chain_$RUN.log (trainer log: /content/kai_train_$RUN.log)
+set -uo pipefail
+RUN=${RUN:-v1}; STEPS=${STEPS:-40000}; CAP=${CAP:-2000000}; THR=${PRUNE_THR:-2.0}
+D=/content/kd; O=/content/kr_$RUN; WS=${WS_SSH:?WS_SSH missing (vm.env)}
+EVAL=${EVAL:-"7000 20000 $STEPS"}
+export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
+LOG=/content/kai_chain_$RUN.log
+{
+  t0=$(date +%s); el() { echo "[$1 $(( $(date +%s) - t0 ))s]"; }
+  bash /content/code/colab/setup_vm.sh
+  mkdir -p $D
+  for g in L0 L1; do
+    [ -d $D/images/${g}C ] || { rclone copy gk:work/kai/views_$g.tar /content/ -q --multi-thread-streams 8 2>&1 | grep -v client_id; tar xf /content/views_$g.tar -C $D && rm /content/views_$g.tar; }
+  done
+  rclone copy gk:work/kai/train_$RUN $D -q 2>&1 | grep -v client_id
+  cd $D && rm -rf masks_train && tar xf masks_train.tar && rm masks_train.tar
+  echo "images $(find $D/images -name '*.jpg' | wc -l), masks $(find $D/masks_train -name '*.png' | wc -l)"; el data
+  cd /content/code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
+    python simple_trainer.py mcmc --data_dir $D --data_factor 2 --result_dir $O --disable_viewer --disable_video \
+    --max_steps $STEPS --eval_steps $EVAL --save_steps $STEPS --save_ply --ply_steps $STEPS --antialiased \
+    --strategy.cap-max $CAP --visible_adam ${EXTRA:-} > /content/kai_train_$RUN.log 2>&1
+  echo "TRAIN_RC=$?"; tail -3 /content/kai_train_$RUN.log; ls $O/stats; el train
+  CK0=$(ls -t $O/ckpts/ckpt_*_rank0.pt | head -1)
+  cd /content/code/colab && python prune_splats.py $D $CK0 $O/prune --thr 1,$THR,4; el prune
+  python - "$CK0" "$O/toyo_transform.json" "$O/prune/importance.pt" "$THR" "$O/ckpt_scene_pruned.pt" <<'PY'
+import json, sys, numpy as np, torch
+ck = torch.load(sys.argv[1], map_location="cpu", weights_only=False); T = np.array(json.load(open(sys.argv[2]))["transform"])
+s = float(np.cbrt(np.linalg.det(T[:3, :3]))); c = (-T[:3, 3] / s).tolist()
+keep = torch.load(sys.argv[3])["max"] >= float(sys.argv[4])
+torch.save({"step": ck["step"], "splats": {k: v[keep] for k, v in ck["splats"].items()}, "norm": {"c": c, "s": s}}, sys.argv[5])
+print("pruned ckpt kept", int(keep.sum()), "of", int(keep.numel()))
+PY
+  python render_path.py $D $O/ckpt_scene_pruned.pt $O/flythrough.mp4 --view ${PATH_VIEW:-L0D} --frames_dir $O/stills
+  python render_path.py $D $O/ckpt_scene_pruned.pt $O/flythrough_offpath.mp4 --view ${PATH_VIEW:-L0D} --offset_m 0.5 --yaw_deg 25 --sub 6
+  el render
+  rsync -a --exclude ckpts --exclude 'ckpt_scene*.pt' --exclude 'prune/importance.pt' --exclude 'ply' $O/ $WS:kai/out_$RUN/ && echo PUSHED_WS
+  rclone copy $O gk:work/kai/out_$RUN --transfers 8 -q --exclude 'ckpt_scene*.pt' 2>&1 | grep -v client_id; echo PUSHED_DRIVE; el push
+} > $LOG 2>&1
+echo CHAIN_DONE >> $LOG
