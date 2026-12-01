@@ -46,6 +46,9 @@ ap.add_argument("--mode", default="detect", choices=["detect", "compose"])
 ap.add_argument("--zone_test", type=float, default=0.3)
 ap.add_argument("--zone_always", type=float, default=0.5)
 ap.add_argument("--min_conf", type=float, default=0.0, help="non-zone instances also need YOLO conf >= this (zone instances are always real)")
+ap.add_argument("--allow", default="", help="JSON list of verified real-person events {view|views, f0, f1, [box]}; if given, "
+                "non-zone instances are masked ONLY inside an event (box centre inside the event box if one is given)")
+ap.add_argument("--extra", default="", help="dir with extra exclusion masks EXTRA/V/<image>.png (255 = exclude), e.g. a room interior")
 ap.add_argument("--zone_cond", type=float, default=0.0,
                 help=">0: also always-mask pixels inside zone-instance polygons in >= this fraction of the frames that HAVE a "
                      "zone instance (photographer parts YOLO finds only sometimes, e.g. a backpack under a back-mounted camera)")
@@ -106,6 +109,23 @@ def detect(v):
             n += 1
 
 
+ALLOW = json.load(open(a.allow)) if a.allow else None
+
+
+def allowed(v, f, b):
+    """f: inst JSON path (<stem>_<frame>.jpg.json); b: box. True if inside a verified real-person event."""
+    fr = int(os.path.basename(f).split("_")[1].split(".")[0])
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    for e in ALLOW:
+        vs = e.get("views", [e.get("view")])
+        if (vs != ["*"] and v not in vs) or not (e["f0"] <= fr <= e["f1"]):
+            continue
+        if "box" in e and not (e["box"][0] <= cx <= e["box"][2] and e["box"][1] <= cy <= e["box"][3]):
+            continue
+        return True
+    return False
+
+
 def compose(v):
     global n
     vr_valid = cv2.imread(os.path.join(a.root, "valid", f"{v}.png"), 0) > 0
@@ -146,25 +166,32 @@ def compose(v):
         print(f"  {v}: zone instances in {nz}/{len(D)} frames", flush=True)
     cv2.imwrite(os.path.join(a.root, "masks_train", f"_zone_{v}.png"), (np.clip(freq, 0, 1) * 255).astype(np.uint8))
     os.makedirs(os.path.join(a.root, "masks_train", v), exist_ok=True)
-    n_real = n_zone = 0
+    n_real = n_zone = n_extra = 0
     for f, d in D.items():
         real = np.zeros((H, W), np.uint8)
         for b, p, c, polys in zip(d["boxes"], d[a.p_key], d["conf"], d.get("polys", [[]] * len(d["boxes"]))):
             x0, y0, x1, y1 = [int(round(t)) for t in b]
             bz = zone[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
             in_zone = bz.size > 0 and bz.mean() >= 0.3
-            if in_zone or (p >= a.p_real and c >= a.min_conf):
+            other = allowed(v, f, b) if ALLOW is not None else (p >= a.p_real and c >= a.min_conf)
+            if in_zone or other:
                 n_real += 1
-                n_zone += int(in_zone and not (p >= a.p_real and c >= a.min_conf))
+                n_zone += int(in_zone and not other)
                 if polys:
                     cv2.fillPoly(real, [np.array(q, np.int32) for q in polys], 1)
                 else:
                     real[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = 1
         dil = cv2.dilate(real, ker) > 0
         keep = vr_valid & ~dil & ~nadir & ~always
+        if a.extra:
+            ex = cv2.imread(os.path.join(a.extra, v, os.path.basename(f)[:-5] + ".png"), 0)
+            if ex is not None:
+                keep &= ex == 0
+                n_extra += 1
         cv2.imwrite(os.path.join(a.root, "masks_train", v, os.path.basename(f)[:-5] + ".png"), keep.astype(np.uint8) * 255)
         n += 1
-    print(f"compose {v}: {len(D)} images, real instances {n_real} (zone-rescued {n_zone}), always-masked {always.mean():.3f}",
+    print(f"compose {v}: {len(D)} images, real instances {n_real} (zone-rescued {n_zone}), always-masked {always.mean():.3f}, "
+          f"extra masks {n_extra}",
           flush=True)
 
 

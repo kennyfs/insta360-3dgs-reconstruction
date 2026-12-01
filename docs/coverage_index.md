@@ -24,7 +24,7 @@ The whole recording is indoors. Windows show greenery outside, but the camera ne
 | 180–195 | 1F | corridor, partly concrete floor |
 | 195–215 | 1F | small rooms, one with a bed (nurse's room?) |
 | 216–240 | 1F | washroom or toilet area with blue partitions, narrow spaces |
-| 240–262 | 1F | window-side corridor; piano at about 249 s |
+| 240–262 | 1F | window-side corridor; piano at about 249 s; staff room (職員室) behind glass doors on the left at 252–255 s |
 | 264–285 | 1F | rooms with display cases and a table |
 | 288–315 | 1F | cluttered storage-like room (blue tarp, boxes) |
 | 318–345 | 1F→2F | wooden staircase |
@@ -45,3 +45,14 @@ The whole recording is indoors. Windows show greenery outside, but the camera ne
 - Look-alike rooms: the 1F classroom (0–30 s) and the 2F classroom (417–435 s); corridors on both floors. Check every
   long-gap retrieval link.
 - Narrow spaces (216–240 s toilets) and the photographer very close to the lens.
+
+## People, verified by the user (2026-12-01, after watching the whole video)
+- Real people: the photographer, the photographer's reflections in mirrors and window glass, and ONE staff member seated
+  at a desk in the 1F staff room (職員室) of the two-storey wooden main building. Nobody else.
+- Staff member: seen through the staff room's glass sliding doors from the corridor at about 252.5–254.0 s (player 4:13),
+  on the left of the walking direction (view L1R; box centre near x 790, y 800 at 253 s, about 100 px tall).
+  He sits still, so he must be masked in every view that sees him (3D volume, `scripts/static_person_mask.py`), not
+  only where the detector fires.
+- Photographer reflections: grey top with a black backpack, at L0R 184 s (window), 280 s, 410 s, 453 s (mirrors) and
+  possibly more.
+- Everything else the detector reports (furniture, bags, tarp, plushes, standees, posters) is NOT a person.
