@@ -16,3 +16,15 @@ Toyosato 的歷史紀錄搬到 `docs/toyosato/`。
   - 照片：266 張 Pixel 手機 JPG（3 張夜景模式），全部 2026-06-28 拍攝，**沒有全景照片**。
 - 20:22 proxy（GOP 12 → 每 0.5 s 一張，919 張）與 contact sheet；`contact_sheets.py` 改成讀環境變數 `GOP`。
   - 覆蓋索引 `docs/coverage_index.md`：全程室內；318–345 s 走樓梯從 1F 到 2F；1F 和 2F 都有教室（外觀相似，需檢查錯接）。
+- 20:24 GitHub 備份（使用者開的 private repo，可能公開）：本機舊歷史含主機名稱、學號路徑、IP，不推。另開 orphan branch `kaigake`，內容去識別化；私人值移到 gitignored 的 `local.env`；`scripts/privacy_check.sh` 加 git hooks（pattern 檔放在 repo 外，兩個 session 共用）。照片 EXIF 的 GPS（`photos.csv`）與相機序號不推。
+- 20:27 使用者補上全景照：`indoor.tar`（6 張 ONE X2 equirect 6080×3040：2F 社團教室 4 張、隔壁大房間 2 張）、`outdoor.tar`（3 張操場與校舍外觀，不足以做室外，照範圍不做）。全景裡有拍攝者與另一人，之後要遮。
+- 20:40 frame_stats 完成（單一 ffmpeg 解兩路 2880² HEVC，17 分鐘）。選幀：0–458 s，1,386 幀（全程移動，無靜止段）。
+- 20:52 `render_views.py` 加 `--chunk i/n`（seek 到 keyframe、兩鏡頭以 pts 配對；與從頭解碼逐像素相同）與 `--dec_threads/--cv_threads`。6 段平行約 5 分鐘渲染 13,860 張；有一段因 systemd `TasksMax=120` 讓 PyAV 開 thread 失敗（EAGAIN），單獨重跑。
+- 20:55 **拍攝方式與 Toyosato 不同**：相機架在背包上的桿子、位於頭頂後方。L0D（往前、近水平）看到後腦勺與前方房間；L1D（往後下方）正對背包和肩膀；L1C 偶爾拍到腳。
+  - CPU 抽樣偵測（每 10 幀，1,390 張，6×4 threads，200 s，約 7 img/s，與 L4 相當）：L0D 96% 幀偵測到頭（CLIP p 中位數 0.89）；L1D 只有 41% 幀偵測到背包與肩膀，CLIP p 中位數 0.27。
+  - Toyosato 的「≥50% 幀出現就固定遮」在 L1D 是 0%。新增 `person_masks2.py --zone_cond 0.3`：在「有偵測到攝影者的幀」中 ≥30% 被攝影者多邊形蓋到的像素一律固定遮。L1D 固定遮罩 0 → 18.4%，背包在每一幀都被遮住（已給使用者看）。
+  - 2F 社團教室的動漫立牌：CLIP p=0.00，保留；同一幀下方的腿和鞋 p=0.99，遮掉。
+- 21:01 SfM 先用抽樣結果做保守遮罩（`scripts/sfm_masks.py`：每個視角固定的攝影者區域 + 天底錐 + 抽樣幀的所有人），不必等 Colab 偵測。
+  - 視角 L1C,L0C,L0L,L0R,L0D,L1L,L1R,L1U（排除 L1D 背包、L0U 正上方）。
+  - `run_sfm.py --vocab_min_gap 240 --vocab_keep 6`：vocab tree 取 40 個候選、去掉時間相差 <10 s 的，每個查詢留 6 個遠距離配對（單一長鏡頭的回訪）。
+- 20:58– Colab：兩個帳號都配不到 L4（Service Unavailable），改成 L4→T4 依序重試。Drive 上傳遇到 rclone 共用 client_id 的全域速率限制（403），改用會重試的 `rclone copyto`。

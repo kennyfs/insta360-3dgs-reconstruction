@@ -18,3 +18,4 @@ local/
 local.env
 vm.env
 data_inventory/photos.csv
+.nfs*
