@@ -183,5 +183,9 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
 
 - Will cross-segment links come from the vocab tree alone? The fallback is CLIP or DINO retrieval, or extra pairs.
 - Similar-looking floors could merge wrongly. In Toyosato, 082 and 083 are corridors on different floors. Check the result against floor heights.
+  - **This happened on M1 (2026-12-01).** The 6-segment global model registered every frame with 0.83 px reprojection error and was still wrong. Vocab-tree pairs matched the west wing to the east wing and one floor to another (274 verified pairs between 082 and 083, all aliased; the true neighbours, 11 s apart, had none). Signs: a segment started 34 m from where the previous one ended; two floors 1 m apart; "walking speed" up to 5 m/s.
+  - Check every model with `scripts/sfm_check.py MODEL GRAVITY_T.json OUT.png` (speed and height per segment) and against the recording times.
+  - Tools: `run_sfm.py --steps map --map_segs 082 --tag B1` maps a subset of segments from the existing database; `--db` points it at a filtered copy made by `scripts/db_drop_pairs.py` (e.g. without the vocab pairs).
+- **`systemd-run -p TasksMax` too low deadlocks silently.** Each pycolmap process starts about 100 threads at import; four processes under TasksMax=400 hung for 46 min with empty logs and 0% CPU. Use TasksMax ≥ 2000 (it caps thread creation, not runnable threads) and give every waiter a deadline plus a log-growth check.
 - Photos are not used yet. They are planned for M1 gaps.
 - LOD and streaming for the full site: Spark supports `lod` and paged splats.

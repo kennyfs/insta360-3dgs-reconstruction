@@ -41,10 +41,11 @@ ap.add_argument("--vocab_min_gap", type=int, default=0,
 ap.add_argument("--vocab_keep", type=int, default=8)
 ap.add_argument("--map_segs", default="", help="map step only: comma list of segments to reconstruct (pairs to other segments are ignored). "
                 "Use when segments look alike (wings, floors) and cross-segment matches are aliased.")
+ap.add_argument("--db", default="", help="database path (default OUT/database.db), e.g. a filtered copy for the map step")
 ap.add_argument("--tag", default="", help="suffix for the sparse output directory and the log")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
-db_path = os.path.join(a.out, "database.db")
+db_path = a.db or os.path.join(a.out, "database.db")
 views = a.views.split(",")
 steps = a.steps.split(",")
 vr = ViewRig()
