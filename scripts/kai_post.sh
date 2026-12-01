@@ -12,9 +12,9 @@ python scripts/ply_unnormalize.py "$O/prune/pruned_$THR.ply" "$O/toyo_transform.
 if [ -f "$ROOM" ]; then
   python scripts/room_exclude.py ply "$W/scene.ply" "$ROOM" "$W/scene_x.ply" && mv "$W/scene_x.ply" "$W/scene.ply"
 fi
-# Split into compact parts of at most ${PART_MAX:-600000} Gaussians (about 12 MB as SPZ at SH degree 3; Cloudflare Pages
+# Split into compact parts of at most ${PART_MAX:-350000} Gaussians (about 7 MB as SPZ at SH degree 3; Cloudflare Pages
 # allows 25 MB per file). The viewer loads the parts nearest to the camera first (see "parts" in scenes.json).
-N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); PM=${PART_MAX:-600000}; K=${PARTS:-$(( (N + PM - 1) / PM ))}
+N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); PM=${PART_MAX:-350000}; K=${PARTS:-$(( (N + PM - 1) / PM ))}
 rm -f "$T/site/scenes/kaigake_${RUN}".spz "$T/site/scenes/kaigake_${RUN}"_[0-9]*.spz "$W"/part_*.ply "$W/part.json"
 if [ "$K" -le 1 ]; then
   (cd "$T/tools/spz" && node ply2spz.mjs "$W/scene.ply" "$T/site/scenes/kaigake_$RUN.spz")

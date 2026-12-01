@@ -48,7 +48,12 @@ class Parser:
         d, _ = cKDTree(points).query(points, k=4)
         keep = np.sqrt((d[:, 1:] ** 2).mean(1)) < 0.5
         points, rgb = points[keep], rgb[keep]
-        if normalize and os.environ.get("TOYO_NORM", "official") == "scale":
+        if normalize and os.environ.get("TOYO_XFORM_IN"):
+            # reuse a previous run's training transform (continued training from its checkpoint needs the same coords)
+            transform = np.array(json.load(open(os.environ["TOYO_XFORM_IN"]))["transform"], np.float64)
+            camtoworlds = transform_cameras(transform, camtoworlds)
+            points = transform_points(transform, points)
+        elif normalize and os.environ.get("TOYO_NORM", "official") == "scale":
             # translate + uniform scale only (scene is already gravity-aligned): keeps axes, so the exported PLY only
             # needs means/s + c and scales - log(s); SH and quats stay valid. Same unit size as the official
             # normalization (median camera distance 1), which gsplat's MCMC position noise implicitly assumes.

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Kaigake one-shot job on a Colab L4: pull data from Drive -> train (official gsplat MCMC + visible_adam) ->
 # floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
+# Continued training: pass TOYO_INIT_CKPT, TOYO_XFORM_IN, TOYO_OLD_CAMS (e.g. $D/old_cams.npz from train_<tag>),
+#      TOYO_DROP_BEFORE, TOYO_AIR_R_M (see the [toyo] block in colab/ref/simple_trainer.py); they reach the trainer
+#      through the environment.
 # Env: DATA_RUN (which train_<tag> inputs to use, default RUN), SAVE (checkpoint steps, default STEPS),
 #      PRUNE_LIST (thresholds to evaluate and export as PLY, default 1,$PRUNE_THR,4; each PLY is ~250 B per Gaussian),
 #      RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
@@ -25,7 +28,7 @@ LOG=/content/kai_chain_$RUN.log
     [ -s /content/views_$g.tar ] || { echo "views_$g not on Drive, rsync from the workstation"; rsync -a $WS:kai/views_$g.tar /content/; }
     tar xf /content/views_$g.tar -C $D && rm /content/views_$g.tar
   done
-  rm -f $D/scene.json $D/points.npy $D/room.json $D/masks_train.tar
+  rm -f $D/scene.json $D/points.npy $D/room.json $D/masks_train.tar $D/old_cams.npz
   rclone copy gk:work/kai/train_$DR $D -q 2>&1 | grep -v client_id
   [ -s $D/masks_train.tar ] && [ -s $D/scene.json ] || { echo "train_$DR not on Drive, rsync from the workstation"; rsync -a $WS:kai/train_$DR/ $D/; }
   cd $D && rm -rf masks_train && tar xf masks_train.tar && rm masks_train.tar

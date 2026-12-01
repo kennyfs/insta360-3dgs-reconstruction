@@ -1,3 +1,4 @@
+import collections
 import json
 import math
 import os
@@ -378,6 +379,8 @@ class Runner:
             world_size=world_size,
         )
         print("Model initialized. Number of GS:", len(self.splats["means"]))
+        self._toyo_continue()  # [toyo] optional: start from a previous checkpoint (TOYO_INIT_CKPT)
+        self._toyo_air_setup()  # [toyo] optional: keep the air around the camera path empty (TOYO_AIR_R_M)
 
         # Densification Strategy
         self.cfg.strategy.check_sanity(self.splats, self.optimizers)
@@ -546,6 +549,95 @@ class Runner:
         if masks is not None:
             render_colors[~masks] = 0
         return render_colors, render_alphas, info
+
+    # ---------------------------------------------------------------------------------------------------------
+    # [toyo] continued training and air clearing (env options; all off by default)
+    # TOYO_INIT_CKPT=ckpt.pt   start from this checkpoint's splats (same training coords: set TOYO_XFORM_IN too).
+    #   TOYO_DROP_BEFORE=F     drop old splats whose nearest camera (of OLD_CAMS) has frame number < F, i.e. the part
+    #                          of the scene whose poses changed; TOYO_OLD_CAMS=npz with "C" (centres, training
+    #                          coords) and "t" (frame numbers) of the run that made the checkpoint.
+    #   New SfM points (parser.points) are added as fresh splats where the checkpoint has nothing near them
+    #   (no old splat within TOYO_SEED_GAP_M metres, default 0.15), which fills the dropped part and any region that
+    #   was excluded before. The splat count is cut to cap_max by lowest opacity if needed.
+    # TOYO_AIR_R_M=r           every TOYO_AIR_EVERY steps, make splats transparent (MCMC then relocates them) if they
+    #   lie within r metres of a camera centre, or in the photographer's body column under the camera (radius r,
+    #   down to TOYO_AIR_DOWN_M metres below; scene z is up). The photographer is masked out of the images, so
+    #   nothing real is there, and these are the floaters seen when flying along the path.
+    # ---------------------------------------------------------------------------------------------------------
+    def _toyo_m2t(self):
+        return float(np.linalg.norm(self.parser.transform[:3, 0]))  # metres -> training units
+
+    def _toyo_continue(self):
+        ck = os.environ.get("TOYO_INIT_CKPT")
+        if not ck:
+            return
+        from scipy.spatial import cKDTree
+        sp = torch.load(ck, map_location="cpu")["splats"]
+        keep = torch.ones(len(sp["means"]), dtype=torch.bool)
+        fb = int(os.environ.get("TOYO_DROP_BEFORE", "0"))
+        if fb > 0:
+            oc = np.load(os.environ["TOYO_OLD_CAMS"])
+            _, idx = cKDTree(oc["C"]).query(sp["means"].numpy(), k=1)
+            keep &= torch.from_numpy(oc["t"][idx] >= fb)
+        print(f"[toyo] continue from {ck}: {len(keep)} splats, keeping {int(keep.sum())} (drop before frame {fb})", flush=True)
+        old = {k: v[keep] for k, v in sp.items()}
+        gap = float(os.environ.get("TOYO_SEED_GAP_M", "0.15")) * self._toyo_m2t()
+        d, _ = cKDTree(old["means"].numpy()).query(self.parser.points, k=1)
+        seed = d > gap
+        new = {k: v.detach().cpu()[torch.from_numpy(seed)] for k, v in self.splats.items()}
+        print(f"[toyo] seeding {int(seed.sum())} new splats from SfM points (of {len(seed)})", flush=True)
+        cat = {k: torch.cat([old[k], new[k]]) for k in old}
+        cap = getattr(self.cfg.strategy, "cap_max", None)
+        if cap and len(cat["means"]) > cap:
+            o = cat["opacities"].clone(); o[len(old["means"]):] = float("inf")  # never cut the new seeds
+            top = torch.topk(o, cap).indices
+            cat = {k: v[top] for k, v in cat.items()}
+            print(f"[toyo] cut to cap_max {cap} by opacity", flush=True)
+        for k in self.splats.keys():
+            self.splats[k] = torch.nn.Parameter(cat[k].to(self.device))
+        for k, opt in self.optimizers.items():  # fresh optimizer state for the new tensors
+            opt.param_groups[0]["params"] = [self.splats[k]]
+            opt.state = collections.defaultdict(dict)
+        print("[toyo] continued model: GS", len(self.splats["means"]), flush=True)
+
+    def _toyo_air_setup(self):
+        r = float(os.environ.get("TOYO_AIR_R_M", "0"))
+        self._toyo_air = None
+        if r <= 0:
+            return
+        s = self._toyo_m2t()
+        C = self.parser.camtoworlds[:, :3, 3]
+        _, first = np.unique(np.floor(C / (0.05 * s)).astype(np.int64), axis=0, return_index=True)  # one per 5 cm cell
+        C = torch.from_numpy(C[np.sort(first)]).float().to(self.device)
+        self._toyo_air = (C, r * s, float(os.environ.get("TOYO_AIR_DOWN_M", "1.3")) * s,
+                          int(os.environ.get("TOYO_AIR_EVERY", "200")), int(os.environ.get("TOYO_AIR_UNTIL", "1000000000")))
+        print(f"[toyo] air clearing: {len(C)} camera centres, r {r} m, column down {self._toyo_air[2] / s:.2f} m", flush=True)
+
+    @torch.no_grad()
+    def _toyo_air_mask(self, means):
+        C, r, down, _, _ = self._toyo_air
+        out = torch.zeros(len(means), dtype=torch.bool, device=means.device)
+        for i in range(0, len(means), 50_000):
+            m = means[i:i + 50_000]
+            dxy = torch.cdist(m[:, :2], C[:, :2])  # [n, cams] horizontal distance
+            dz = m[:, 2:3] - C[None, :, 2]  # height above each camera
+            ball = dxy ** 2 + dz ** 2 < r * r
+            col = (dxy < r) & (dz < 0) & (dz > -down)
+            out[i:i + 50_000] = (ball | col).any(1)
+        return out
+
+    def _toyo_air_step(self, step):
+        if self._toyo_air is None:
+            return
+        every, until = self._toyo_air[3], self._toyo_air[4]
+        if step % every or step > until:
+            return
+        m = self._toyo_air_mask(self.splats["means"].data)
+        if m.any():
+            with torch.no_grad():
+                self.splats["opacities"].data[m] = torch.logit(torch.tensor(0.001, device=self.device))
+        if step % (every * 25) == 0:
+            print(f"\n[toyo] step {step}: air-cleared {int(m.sum())} splats", flush=True)
 
     def train(self):
         cfg = self.cfg
@@ -887,6 +979,8 @@ class Runner:
                 )
             else:
                 assert_never(self.cfg.strategy)
+
+            self._toyo_air_step(step)  # [toyo]
 
             # eval the full set
             if step in [i - 1 for i in cfg.eval_steps]:
