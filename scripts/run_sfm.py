@@ -41,6 +41,8 @@ ap.add_argument("--vocab_min_gap", type=int, default=0,
 ap.add_argument("--vocab_keep", type=int, default=8)
 ap.add_argument("--map_segs", default="", help="map step only: comma list of segments to reconstruct (pairs to other segments are ignored). "
                 "Use when segments look alike (wings, floors) and cross-segment matches are aliased.")
+ap.add_argument("--map_ranges", default="", help="map step only: comma list SEG:FROM-TO (frame numbers, inclusive); "
+                "maps just these frames, e.g. to rebuild a weak stretch on its own and merge chunks later by Sim3")
 ap.add_argument("--db", default="", help="database path (default OUT/database.db), e.g. a filtered copy for the map step")
 ap.add_argument("--tag", default="", help="suffix for the sparse output directory and the log")
 a = ap.parse_args()
@@ -203,6 +205,13 @@ if "map" in steps:
     t = tic()
     sp = os.path.join(a.out, f"sparse_{a.mapper}{'_' + a.tag if a.tag else ''}")
     map_names = [n for n in names if n.split("/")[1].split("_")[0] in a.map_segs.split(",")] if a.map_segs else []
+    if a.map_ranges:
+        rr = [(r.split(":")[0], *map(int, r.split(":")[1].split("-"))) for r in a.map_ranges.split(",")]
+        def in_r(n):
+            sg, fr_ = n.split("/")[1].split(".")[0].split("_")
+            return any(sg == s0 and lo <= int(fr_) <= hi for s0, lo, hi in rr)
+        map_names = [n for n in names if in_r(n)]
+        print("map_ranges:", len(map_names), "images", flush=True)
     os.makedirs(sp, exist_ok=True)
     if a.mapper == "global":
         go = pycolmap.GlobalPipelineOptions()
