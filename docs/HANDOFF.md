@@ -125,6 +125,16 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
    - Importance of a gaussian is its blending weight summed over the unmasked pixels of one training view, maximised over every third training view. It is computed by backpropagating a constant one-channel render.
    - On M0, keeping only gaussians with importance ≥ 2 kept 43% of them and cost 0.016 dB of holdout PSNR. Threshold 1 kept 49% for −0.005 dB.
    - Ghost blobs in front of standees faded visibly. Floaters that do contribute to some training view (a black blob near a shelf, haze in a narrow corridor) stay.
+8b2. **Static people: 3D voting** (`colab/person_vote.py`, run by `colab/m0_vote.sh`, about 8 min on L4 for 2270 views). ✅ used for M0 v4
+   - **Problem.** Visitors who sit still for minutes survive in the splat. 2D masks cover them only in the views where the detector found them, and every view that missed them (far, small, occluded) teaches a person. Robust-loss methods (SpotLessSplats and the like) cannot help, because these people are consistent across views; see `docs/related_work.md`.
+   - **Method.**
+     - Vote masks come from `person_masks2.py --mode compose --vote_dir masks_vote`: 255 = clean, 128 = real person, 0 = other.
+     - For each training view, render a constant 2-channel feature and backprop channel 0 × clean pixels plus channel 1 × person pixels. That gives each gaussian's weight on each pixel class.
+     - **Use one vote per view (`--rule count`), not summed weights.** Summed weights let near views dominate, and since the photographer hides the floor next to the path in many near views, that voted the floor away and left dark holes.
+     - Also leave out of the vote masks the instances inside the photographer zone and any box larger than 15% of the image.
+     - Delete gaussians that are mostly on person pixels in at least 50% of the views that see them (minimum 3 votes).
+   - **Result on M0.** 1578 gaussians deleted for −0.01 dB. Both seated visitors are gone, and the floor is intact.
+   - **Possible next step (from the literature):** instead of deleting, render the voted gaussians into every view as extra masks and retrain, so that the area behind the people is supervised.
 8c. **Review.**
    - `scripts/audit_people.py` runs YOLO and CLIP (v1 prompts) on rendered frames and makes a sheet of flagged crops. Blurry renders of anime posters also get flagged, so read the sheet yourself.
    - For an independent opinion, the user approved `agy -p "..." --model gemini-4-neon-medium --add-dir DIR`. Give it contact sheets and concrete questions, not your conclusions.
