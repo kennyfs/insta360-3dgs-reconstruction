@@ -12,9 +12,10 @@ python scripts/ply_unnormalize.py "$O/prune/pruned_$THR.ply" "$O/toyo_transform.
 if [ -f "$ROOM" ]; then
   python scripts/room_exclude.py ply "$W/scene.ply" "$ROOM" "$W/scene_x.ply" && mv "$W/scene_x.ply" "$W/scene.ply"
 fi
-# Split into parts of at most ~1.0M Gaussians (about 20 MB as SPZ at SH degree 3; Cloudflare Pages allows 25 MB per file).
-N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); K=${PARTS:-$(( (N + 999999) / 1000000 ))}
-rm -f "$T/site/scenes/kaigake_${RUN}".spz "$T/site/scenes/kaigake_${RUN}"_[0-9]*.spz "$W"/part_*.ply
+# Split into compact parts of at most ${PART_MAX:-600000} Gaussians (about 12 MB as SPZ at SH degree 3; Cloudflare Pages
+# allows 25 MB per file). The viewer loads the parts nearest to the camera first (see "parts" in scenes.json).
+N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); PM=${PART_MAX:-600000}; K=${PARTS:-$(( (N + PM - 1) / PM ))}
+rm -f "$T/site/scenes/kaigake_${RUN}".spz "$T/site/scenes/kaigake_${RUN}"_[0-9]*.spz "$W"/part_*.ply "$W/part.json"
 if [ "$K" -le 1 ]; then
   (cd "$T/tools/spz" && node ply2spz.mjs "$W/scene.ply" "$T/site/scenes/kaigake_$RUN.spz")
 else
@@ -28,11 +29,26 @@ python3 - "$W/meta.json" "$T/site/scenes.json" <<'PY'
 import json, os, sys
 m = json.load(open(sys.argv[1])); p = sys.argv[2]
 import glob
+import numpy as np
 sd = os.path.join(os.path.dirname(p), "scenes")
-parts = sorted(glob.glob(os.path.join(sd, m["id"] + "_[0-9]*.spz")), key=lambda f: int(f[:-4].rsplit("_", 1)[1]))
-if parts:  # several SPZ parts of one model: "urls" replaces "url"
-    m.pop("url", None); m["urls"] = ["scenes/" + os.path.basename(f) for f in parts]
-m["bytes"] = sum(os.path.getsize(f) for f in parts) if parts else os.path.getsize(os.path.join(sd, m["id"] + ".spz"))
+files = sorted(glob.glob(os.path.join(sd, m["id"] + "_[0-9]*.spz")), key=lambda f: int(f[:-4].rsplit("_", 1)[1]))
+pj = os.path.join(os.path.dirname(sys.argv[1]), "part.json")
+if files:  # several SPZ parts of one model: "parts" (with boxes in viewer coordinates) replaces "url"
+    boxes = json.load(open(pj)); assert len(boxes) == len(files)
+    x, y, z, w = m["quat"]  # three.js order; viewer point = R @ scene point + pos
+    R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                  [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                  [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    m.pop("url", None); m["parts"] = []
+    for f, b in zip(files, boxes):
+        mm = (b["min"], b["max"])
+        c = np.array([[mm[i][0], mm[j][1], mm[l][2]] for i in (0, 1) for j in (0, 1) for l in (0, 1)])  # box corners
+        v = c @ R.T + np.array(m["pos"])
+        m["parts"].append({"url": "scenes/" + os.path.basename(f), "bytes": os.path.getsize(f), "n": b["n"],
+                           "min": v.min(0).round(2).tolist(), "max": v.max(0).round(2).tolist()})
+    m["bytes"] = sum(q["bytes"] for q in m["parts"])
+else:
+    m["bytes"] = os.path.getsize(os.path.join(sd, m["id"] + ".spz"))
 cur = json.load(open(p)) if os.path.exists(p) else []
 cur = [c for c in cur if c.get("id") != m.get("id")] + [m]
 json.dump(cur, open(p, "w"), ensure_ascii=False)

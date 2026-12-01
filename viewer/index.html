@@ -131,7 +131,7 @@ for (const b of document.querySelectorAll("#hud button, #toggle")) b.addEventLis
 $("toggle").onclick = () => $("hud").classList.toggle("hidden");
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
-let metas = [], cur = null, meshes = [], wp = 0;
+let metas = [], cur = null, parts = [], loadGen = 0, wp = 0;
 const params = new URLSearchParams(location.search);
 
 function goto(w) {
@@ -147,34 +147,65 @@ function step(d) {
   goto(cur.waypoints[wp]);
   setStat(() => L.point(wp + 1, cur.waypoints.length));
 }
+// A scene is one SPZ ("url"), several ("urls"), or "parts": [{url, bytes, n, min, max}] = parts of one model with
+// their splat counts and bounding boxes in viewer coordinates (scripts/ply_split.py). All parts share the scene's
+// quat/pos, and Spark sorts the splats of all loaded meshes together, so there is no seam between loaded parts.
+// Parts load nearest to the camera first, two at a time; the overlay closes when the first one is ready.
+// Splat budget (?budget= in millions; default: none on desktop, 2M on touch devices): when a nearer part does not
+// fit, the farthest loaded part is released, but only if it is clearly farther than the newcomer
+// (d_far >= 1.5 * d_new + 5 m). That margin keeps two parts at similar distances from swapping back and forth.
+const BUDGET = (() => { const q = parseFloat(params.get("budget")); return q > 0 ? q * 1e6 : q === 0 || !touch ? Infinity : 2e6; })();
+const partDist = (p) => (p.box ? p.box.distanceToPoint(camera.position) : 0);
+const loadedSplats = () => parts.reduce((a, p) => a + (p.state === 2 ? p.n : 0), 0);
+function showProgress() {
+  const name = sceneName(cur), act = parts.filter((p) => p.state === 1);
+  const done = parts.reduce((a, p) => a + (p.state === 2 ? p.bytes || p.got : p.state === 1 ? p.got : 0), 0);
+  const total = cur.bytes ?? (parts.every((p) => p.bytes || p.tot) ? parts.reduce((a, p) => a + (p.bytes || p.tot), 0) : 0);
+  const mb = `${(done / 1e6).toFixed(0)}${total ? ` / ${(total / 1e6).toFixed(0)}` : ""} MB`;
+  if (total) $("bar").firstElementChild.style.width = `${Math.min(100, (done / total) * 100).toFixed(0)}%`;
+  $("loadtxt").textContent = `${L.loadingScene(name)} ${mb}`;
+  if (act.length) setStat(() => `${L.loading} ${mb}`);
+  else { const n = loadedSplats().toLocaleString(), len = cur.path_len_m.toFixed(0); setStat(() => L.stat(n, len)); }
+}
+function startPart(p) {
+  const gen = loadGen, c = cur;
+  p.state = 1; p.got = 0;
+  const m = new SplatMesh({ url: p.url, onProgress: (e) => { if (gen !== loadGen) return; p.got = e.loaded; p.tot = e.lengthComputable ? e.total : 0; showProgress(); } });
+  m.quaternion.fromArray(c.quat); m.position.fromArray(c.pos);
+  p.mesh = m;
+  return m.initialized.then(() => {
+    if (gen !== loadGen || p.mesh !== m) { m.dispose?.(); return; }
+    scene.add(m); p.state = 2; p.n = p.n || (m.packedSplats?.numSplats ?? m.numSplats ?? 0);
+    $("load").classList.add("hidden"); showProgress(); manageParts();
+  }, (e) => { console.error("part failed", p.url, e); if (gen === loadGen) { p.state = 3; p.mesh = null; showProgress(); manageParts(); } });
+}
+function manageParts() {
+  if (!cur) return;
+  while (parts.filter((p) => p.state === 1).length < 2) {
+    const cand = parts.filter((p) => p.state === 0).sort((a, b) => partDist(a) - partDist(b))[0];
+    if (!cand) return;
+    const used = parts.reduce((a, p) => a + (p.state === 1 || p.state === 2 ? p.n : 0), 0);
+    if (used > 0 && used + cand.n > BUDGET) {  // over budget: release the farthest part, or keep what we have
+      const far = parts.filter((p) => p.state === 2).sort((a, b) => partDist(b) - partDist(a))[0];
+      if (!far || partDist(far) < 1.5 * partDist(cand) + 5) return;
+      scene.remove(far.mesh); far.mesh.dispose?.(); far.mesh = null; far.state = 0;
+      if (used - far.n + cand.n > BUDGET) continue;  // still too much: release another one
+    }
+    startPart(cand);
+  }
+}
 async function load(i) {
-  cur = metas[i]; wp = 0;
-  for (const m of meshes) { scene.remove(m); m.dispose?.(); }
-  // A scene is one SPZ ("url") or several ("urls": parts of one model, e.g. split to stay under a per-file size limit).
-  // All parts share the scene's quat/pos; Spark sorts the splats of all meshes together.
-  const urls = cur.urls ?? [cur.url], prog = urls.map(() => [0, 0]);
-  const name = sceneName(cur);
-  $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(name); $("bar").firstElementChild.style.width = "0";
-  const show = () => {
-    const done = prog.reduce((a, p) => a + p[0], 0), known = prog.reduce((a, p) => a + p[1], 0);
-    const total = cur.bytes ?? (prog.every((p) => p[1] > 0) ? known : 0); // "bytes" in scenes.json gives a steady total
-    if (total) $("bar").firstElementChild.style.width = `${Math.min(100, (done / total) * 100).toFixed(0)}%`;
-    $("loadtxt").textContent = `${L.loadingScene(name)} ${(done / 1e6).toFixed(0)}${total ? ` / ${(total / 1e6).toFixed(0)}` : ""} MB`;
-  };
-  meshes = urls.map((url, k) => {
-    const m = new SplatMesh({ url, onProgress: (e) => { prog[k] = [e.loaded, e.lengthComputable ? e.total : 0]; show(); } });
-    m.quaternion.fromArray(cur.quat);
-    m.position.fromArray(cur.pos);
-    scene.add(m);
-    return m;
-  });
+  cur = metas[i]; wp = 0; loadGen++;
+  for (const p of parts) if (p.mesh) { scene.remove(p.mesh); p.mesh.dispose?.(); }
+  const V = (a) => new THREE.Vector3().fromArray(a);
+  parts = (cur.parts ?? (cur.urls ?? [cur.url]).map((url) => ({ url }))).map((q) => ({ url: q.url, bytes: q.bytes ?? 0, n: q.n ?? 0,
+    box: q.min && q.max ? new THREE.Box3(V(q.min), V(q.max)) : null, mesh: null, state: 0, got: 0, tot: 0 })); // state: 0 idle, 1 loading, 2 shown, 3 failed
+  $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(sceneName(cur)); $("bar").firstElementChild.style.width = "0";
   goto(cur.start);
-  await Promise.all(meshes.map((m) => m.initialized));
-  $("load").classList.add("hidden");
-  const nSplats = meshes.reduce((a, m) => a + (m.packedSplats?.numSplats ?? m.numSplats ?? 0), 0).toLocaleString(), len = cur.path_len_m.toFixed(0);
-  setStat(() => L.stat(nSplats, len));
+  manageParts();
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
+window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { budget: BUDGET, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
 
 metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
 for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
@@ -195,7 +226,12 @@ addEventListener("keydown", (e) => {
 });
 await load(+$("scene").value);
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => { const dt = clock.getDelta(); controls?.update(camera); joy?.update(camera, dt); fly?.update(camera, dt); renderer.render(scene, camera); });
+let partTick = 0;
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta(); controls?.update(camera); joy?.update(camera, dt); fly?.update(camera, dt);
+  if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); }  // load / release parts as the camera moves
+  renderer.render(scene, camera);
+});
 </script>
 </body>
 </html>
