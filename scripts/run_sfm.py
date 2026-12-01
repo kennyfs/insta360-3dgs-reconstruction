@@ -79,6 +79,10 @@ if "extract" in steps:
                               extraction_options=ext, device=pycolmap.Device.cpu)
     log["extract_s"] = time.time() - t
     print("extract", log["extract_s"], flush=True)
+    # The intrinsics are exact (virtual pinhole views): mark the focal length as known, otherwise every pair is verified
+    # with a fundamental matrix, which is degenerate on close walls (see docs/HANDOFF.md, reverify_calibrated.py).
+    import sqlite3
+    _db = sqlite3.connect(db_path); _db.execute("UPDATE cameras SET prior_focal_length = 1"); _db.commit(); _db.close()
 
 if "rig" in steps:
     # cam_from_ref = cam_from_rig(v) * rig_from_cam(ref)
@@ -86,6 +90,7 @@ if "rig" in steps:
     cams = []
     for k, v in enumerate(views):
         cam = pycolmap.Camera(model="PINHOLE", width=vr.size, height=vr.size, params=[vr.f, vr.f, vr.c, vr.c])
+        cam.has_prior_focal_length = True  # exact intrinsics: lets verification use the essential matrix
         if k == 0:
             cams.append(pycolmap.RigConfigCamera(ref_sensor=True, image_prefix=f"{v}/", camera=cam))
             continue
