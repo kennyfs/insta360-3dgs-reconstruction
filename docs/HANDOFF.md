@@ -193,8 +193,8 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
 - **Faster view rendering.** `render_views.py --chunk i/n` seeks to the chunk's keyframe and pairs the two lenses by pts.
   Its output is bit-identical to decoding from the start. Six chunks with `--dec_threads 2 --cv_threads 1` render
   13,860 views in about 5 min. Keep systemd `TasksMax` ≥ 200: at 120, PyAV thread creation failed with EAGAIN.
-- **Colab.** L4 was often unavailable on both accounts. For detection, T4 gives about the same throughput per CU
-  (3.4 img/s at 1.24 CU/h, against 6.7 img/s at 2.33 CU/h). A second concurrent session on one account was refused,
+- **Colab.** L4 was often unavailable on both accounts. For detection, T4 is better per CU (measured 7–8 img/s at 1.24 CU/h; Toyosato L4: 6.7 img/s at 2.33 CU/h)
+  A second concurrent session on one account was refused,
   so run the view groups one after another on the same VM.
 - **Drive.** rclone's shared client_id can hit a project-wide 403 `rateLimitExceeded`. Upload big files with
   `rclone copyto` and `--tpslimit` (it retries) rather than streaming `rcat`. Colab jobs fall back to rsync-pulling from

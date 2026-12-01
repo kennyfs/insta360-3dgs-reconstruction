@@ -1,4 +1,10 @@
-# Coverage index: 旧鎌掛小学校 recording 371
+# Coverage index: しゃくなげ學校 (旧鎌掛小学校) recording 371
+
+The building: a two-storey wooden school built in 1930 (Showa 5), closed in 2001, and since run by an NPO as
+「しゃくなげ學校」. It was the model for the school in the anime 「中二病でも恋がしたい！」; the 2F room with the black floor mat
+is set up as the anime's club room (banner 「極東魔術昼寝結社の夏」), with anime standees, plushes and fan drawings that must
+be KEPT (the CLIP real-person filter matters there). No published dimensions were found; scale comes from standard
+classroom dimensions.
 
 Source: `VID_20260628_120306_{00,10}_371.insv`, 24 fps, 459.25 s, 11,022 / 11,021 frames.
 Built from crude equirect keyframe proxies (`scripts/make_proxies.sh`, GOP 12, so one proxy every 0.5 s) and contact sheets
