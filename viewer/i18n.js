@@ -19,7 +19,7 @@ export const STR = {
     stat: (n, m) => `${n} splats・路線 ${m} m`, point: (i, n) => `點 ${i}/${n}`,
     joyMove: "移動", joyLook: "轉向",
     about: `以 Insta360 ONE X2 全景影片重建（2025 年 6 月拍攝），已移除人物。<br>目前是舊圖書館；本館、講堂等其他區域之後會陸續更新。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub 原始碼</a>`,
-    scenes: { m0: "舊圖書館（觀光案內所）1F・2F" },
+    scenes: { m0: "舊圖書館（觀光案內所）1F・2F", m1_d1: "本館 1F 走廊・講堂", m1_a1: "本館 1F 展示室", m1_b1: "本館 2F 走廊 A", m1_b2: "本館 2F 走廊 B", m1_c3: "本館 樓上教室" },
   },
   ja: {
     title: "豊郷小学校旧校舎群・3D Gaussian Splatting",
@@ -34,7 +34,7 @@ export const STR = {
     stat: (n, m) => `${n} splats・ルート ${m} m`, point: (i, n) => `地点 ${i}/${n}`,
     joyMove: "移動", joyLook: "視点",
     about: `Insta360 ONE X2 の360°動画から再構成（2025年6月撮影）。人物は除去しています。<br>現在は旧図書館のみ。本館・講堂などは今後追加していく予定です。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub（ソースコード）</a>`,
-    scenes: { m0: "旧図書館（観光案内所）1F・2F" },
+    scenes: { m0: "旧図書館（観光案内所）1F・2F", m1_d1: "本館 1F 廊下・講堂", m1_a1: "本館 1F 展示室", m1_b1: "本館 2F 廊下 A", m1_b2: "本館 2F 廊下 B", m1_c3: "本館 上階の教室" },
   },
   en: {
     title: "Toyosato Elementary School, Former School Buildings · 3D Gaussian Splatting",
@@ -49,7 +49,7 @@ export const STR = {
     stat: (n, m) => `${n} splats · route ${m} m`, point: (i, n) => `Point ${i}/${n}`,
     joyMove: "Move", joyLook: "Look",
     about: `Reconstructed from Insta360 ONE X2 360° video (captured June 2025), with people removed.<br>This is the former library; the main building, the auditorium and other areas will be added later.<br>By kennyfs · <a href="${REPO}" target="_blank" rel="noopener">source on GitHub</a>`,
-    scenes: { m0: "Former Library (Tourist Information), 1F–2F" },
+    scenes: { m0: "Former Library (Tourist Information), 1F–2F", m1_d1: "Main Building 1F corridor and auditorium", m1_a1: "Main Building 1F exhibition rooms", m1_b1: "Main Building 2F corridor A", m1_b2: "Main Building 2F corridor B", m1_c3: "Main Building upper-floor classrooms" },
   },
 };
 
