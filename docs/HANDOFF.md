@@ -190,6 +190,10 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   - Retrieval: a single take has no cross-segment links, and revisits compete with temporal neighbours in the
     vocab-tree top-k. `run_sfm.py --vocab_min_gap 240 --vocab_keep 6` takes 40 candidates per query, drops those less
     than 10 s apart and keeps 6. Query views are the level and side views L0D,L1U,L0L,L0R,L1L,L1R.
+- **pycolmap matching runs two thread pools.** The matcher and the geometric verifier each get `num_threads`, so
+  `--threads 26` gave peaks of 53 runnable threads (sampled), well past the 32 limit and close to the account monitor's
+  kill threshold. `run_sfm.py --match_threads` (default `threads // 2`) caps matching; extraction, retrieval and mapping
+  use one pool. Restarting the match step skips pairs already in the database.
 - **Faster view rendering.** `render_views.py --chunk i/n` seeks to the chunk's keyframe and pairs the two lenses by pts.
   Its output is bit-identical to decoding from the start. Six chunks with `--dec_threads 2 --cv_threads 1` render
   13,860 views in about 5 min. Keep systemd `TasksMax` ≥ 200: at 120, PyAV thread creation failed with EAGAIN.

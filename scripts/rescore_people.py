@@ -13,16 +13,19 @@ import cv2
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from toyo.realperson import PROMPTS, PROMPTS_V2, RealPersonClassifier, crop  # noqa: E402
+from toyo.realperson import PROMPTS, PROMPTS_V2, PROMPTS_V3, RealPersonClassifier, crop  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("root")
 ap.add_argument("--views", default="L0C,L0L,L0R,L0U,L0D,L1C,L1L,L1R,L1U,L1D")
+ap.add_argument("--sets", default="b32v2,l14v1,l14v2", help="comma list of score sets to compute: b32v2,l14v1,l14v2,l14v3")
 a = ap.parse_args()
 dev = "cuda" if torch.cuda.is_available() else "cpu"
-clfs = {"p_b32v2": RealPersonClassifier(prompts=PROMPTS_V2, device=dev),
-        "p_l14v1": RealPersonClassifier("ViT-L-14", "laion2b_s32b_b82k", prompts=PROMPTS, device=dev),
-        "p_l14v2": RealPersonClassifier("ViT-L-14", "laion2b_s32b_b82k", prompts=PROMPTS_V2, device=dev)}
+mk = {"b32v2": lambda: RealPersonClassifier(prompts=PROMPTS_V2, device=dev),
+      "l14v1": lambda: RealPersonClassifier("ViT-L-14", "laion2b_s32b_b82k", prompts=PROMPTS, device=dev),
+      "l14v2": lambda: RealPersonClassifier("ViT-L-14", "laion2b_s32b_b82k", prompts=PROMPTS_V2, device=dev),
+      "l14v3": lambda: RealPersonClassifier("ViT-L-14", "laion2b_s32b_b82k", prompts=PROMPTS_V3, device=dev)}
+clfs = {f"p_{k}": mk[k]() for k in a.sets.split(",")}
 n = 0
 for v in a.views.split(","):
     for f in sorted(glob.glob(os.path.join(a.root, "inst", v, "*.json"))):

@@ -23,6 +23,22 @@ PROMPTS_V2 = {
 }
 
 
+# v3 (2026-12-01, Kaigake): almost no visitors there, so most YOLO hits (conf >= 0.2) are NOT people at all: furniture,
+# bags, tools, a blue tarp, plush toys and anime standees in the club room. v1/v2 only asked "real person vs drawn figure",
+# so any non-person crop that looked photographic scored ~1.0. v3 adds non-person classes on the "fake" side, so p_real
+# means P(real person) among person, figure AND object hypotheses.
+PROMPTS_V3 = {
+    "real": PROMPTS_V2["real"] + ["a photo of a person with a backpack", "a photo of a person's legs and shoes"],
+    "fake": PROMPTS_V2["fake"] + [
+        "a stuffed toy", "a plush doll of an anime character", "a life-size cardboard standee of an anime girl",
+        "an acrylic stand of an anime character", "a photo of furniture", "a photo of a wooden chair",
+        "a photo of a desk", "a photo of a bag", "a photo of a backpack on the floor", "a photo of a tool",
+        "a photo of boxes and clutter", "a photo of a blue tarp", "a photo of a wall", "a photo of a window",
+        "a photo of a shelf with objects", "a blurry photo of objects in a room", "a photo of clothes on a hanger",
+        "a photo of a wooden sculpture", "a photo of a doorway", "a photo of a ceiling", "a photo of a floor"],
+}
+
+
 class RealPersonClassifier:
     def __init__(self, model="ViT-B-32", pretrained="laion2b_s34b_b79k", cache=None, prompts=None, device="cpu"):
         import open_clip

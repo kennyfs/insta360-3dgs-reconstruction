@@ -22,6 +22,7 @@ ap.add_argument("root")
 ap.add_argument("out")
 ap.add_argument("--views", default="L1C,L1L,L1R,L1U,L1D,L0L,L0R,L0U")
 ap.add_argument("--threads", type=int, default=24)
+ap.add_argument("--match_threads", type=int, default=0, help="matching threads; COLMAP runs a matcher AND a verifier pool of this size, so peak runnable threads ~2x (default threads//2)")
 ap.add_argument("--max_features", type=int, default=4096)
 ap.add_argument("--overlap", type=int, default=10)
 ap.add_argument("--mapper", default="global")
@@ -116,7 +117,7 @@ def smart_pairs():
 if "match" in steps:
     t = tic()
     mo = pycolmap.FeatureMatchingOptions()
-    mo.num_threads = a.threads
+    mo.num_threads = a.match_threads or max(1, a.threads // 2)
     mo.use_gpu = False
     mo.skip_image_pairs_in_same_frame = True
     vo = pycolmap.TwoViewGeometryOptions()

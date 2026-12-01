@@ -45,6 +45,7 @@ ap.add_argument("--shard", default="0/1")
 ap.add_argument("--mode", default="detect", choices=["detect", "compose"])
 ap.add_argument("--zone_test", type=float, default=0.3)
 ap.add_argument("--zone_always", type=float, default=0.5)
+ap.add_argument("--min_conf", type=float, default=0.0, help="non-zone instances also need YOLO conf >= this (zone instances are always real)")
 ap.add_argument("--zone_cond", type=float, default=0.0,
                 help=">0: also always-mask pixels inside zone-instance polygons in >= this fraction of the frames that HAVE a "
                      "zone instance (photographer parts YOLO finds only sometimes, e.g. a backpack under a back-mounted camera)")
@@ -148,13 +149,13 @@ def compose(v):
     n_real = n_zone = 0
     for f, d in D.items():
         real = np.zeros((H, W), np.uint8)
-        for b, p, polys in zip(d["boxes"], d[a.p_key], d.get("polys", [[]] * len(d["boxes"]))):
+        for b, p, c, polys in zip(d["boxes"], d[a.p_key], d["conf"], d.get("polys", [[]] * len(d["boxes"]))):
             x0, y0, x1, y1 = [int(round(t)) for t in b]
             bz = zone[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
             in_zone = bz.size > 0 and bz.mean() >= 0.3
-            if p >= a.p_real or in_zone:
+            if in_zone or (p >= a.p_real and c >= a.min_conf):
                 n_real += 1
-                n_zone += int(in_zone and p < a.p_real)
+                n_zone += int(in_zone and not (p >= a.p_real and c >= a.min_conf))
                 if polys:
                     cv2.fillPoly(real, [np.array(q, np.int32) for q in polys], 1)
                 else:
