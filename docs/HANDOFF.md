@@ -234,6 +234,28 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   - Publish with `scripts/pages_deploy.sh` (settings in `local.env`). Publish only after the privacy audit
     (`colab/kai_audit.sh`) passes and the user has approved.
 
+- **Look-alike rooms break the global SfM even when every check passes.** Four similar classrooms along one corridor
+  overlapped in the global model. Some of them also had verified pairs with 2F classrooms. Speed and height checks
+  were clean; the user saw it in the top-down path.
+  - Detect: plot top-down, per time window, the points whose whole track lies in that window
+    (`roomplot`-style; overlapping rectangles = aliasing).
+  - Fix: in a copy of the database, delete `two_view_geometries` rows between different rooms (and between them and
+    later segments) when `|dt| > 8 s`. Keep same-room, corridor-to-corridor and doorway pairs. Then run
+    `reregister_frames.py` on the affected frames with the rest fixed (397 frames took 57 min: every global BA over
+    the full model costs about 10 min).
+  - Also check `SELECT prior_focal_length FROM cameras`. Here it is 0, so all pairs were verified with a fundamental
+    matrix (config 3), which degenerates on planar views. The other site's `reverify_calibrated.py` fixes it.
+- **Do not continue a converged MCMC run with the default schedule.** The means LR (and the MCMC noise, which scales
+  with it) restarts at 100× its final value. Holdout PSNR of the unchanged part fell from 24.6 to 18.8 in 5k steps.
+  A re-posed part needs as many passes as a new run anyway, so after a pose fix that touches a large share of the
+  images, train from scratch.
+- **Air clearing** (`TOYO_AIR_R_M`, `TOYO_AIR_DOWN_M` in the trainer): the photographer is masked in every frame, so
+  floaters grow around the camera path and in the body column below it, exactly where a viewer flies. Every 200
+  steps, splats there are made transparent and MCMC relocates them. Set the column depth below the lowest camera
+  height above the floor (here p10 = 1.31 m → 1.0 m).
+- **Excluding a whole room is too coarse** for a person who must not appear. Triangulate the person and mask a small
+  box fail-closed in all views of the time range (`scripts/box_masks.py`), then drop the splats inside the box.
+
 ### Privacy exclusions at Kaigake (people and a room)
 - **People: a verified allowlist, not a classifier threshold.** At a site with few visitors, most YOLO hits (conf 0.2)
   are furniture, bags, tarps, plush toys, standees and posters, and the CLIP real-vs-drawn scores call photographic
