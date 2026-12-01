@@ -23,6 +23,7 @@ ap.add_argument("--below", type=float, default=0.3, help="points from this far b
 ap.add_argument("--above", type=float, default=0.8, help="... to this far above it (skips desks and benches, keeps walls)")
 ap.add_argument("--min_pts", type=int, default=2, help="points per cell to count as occupied")
 ap.add_argument("--wall_pts", type=int, default=6, help="points per cell to count as a wall for crossings")
+ap.add_argument("--plot", default="", help="PNG: wall cells, path, crossings in red")
 a = ap.parse_args()
 sc = json.load(open(os.path.join(a.scene, "scene.json")))
 P = np.load(os.path.join(a.scene, "points.npy"))[:, :3]
@@ -75,3 +76,19 @@ low = [k for k, e in zip(keys, enc) if e < 0.6]
 if low:
     print("  low enclosure:", low[:20], "..." if len(low) > 20 else "")
 print(f"wall crossings: {len(cross)} of {len(C) - 1} steps", cross[:15], "..." if len(cross) > 15 else "")
+if a.plot:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    g = grid(float(np.median(zs)))
+    fig, ax = plt.subplots(figsize=(12, 12))
+    ax.imshow((g.T >= a.wall_pts), origin="lower", cmap="Greys", extent=(lo[0], lo[0] + shape[0] * a.cell, lo[1], lo[1] + shape[1] * a.cell))
+    ax.plot(C[:, 0], C[:, 1], "-", color="#257de0", lw=0.8)
+    kk = {k: i for i, k in enumerate(keys)}
+    for k1, k2 in cross:
+        i, j = kk[k1], kk[k2]
+        ax.plot(C[[i, j], 0], C[[i, j], 1], "-", color="#ec4647", lw=2.5)
+        ax.annotate(k1, C[i, :2], fontsize=7, color="#ec4647")
+    ax.set_xlim(C[:, 0].min() - 4, C[:, 0].max() + 4); ax.set_ylim(C[:, 1].min() - 4, C[:, 1].max() + 4)
+    ax.set_title(f"wall cells (>= {a.wall_pts} pts), path, crossings ({len(cross)})")
+    fig.tight_layout(); fig.savefig(a.plot, dpi=70)
