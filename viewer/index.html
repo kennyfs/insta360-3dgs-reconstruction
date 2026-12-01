@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>しゃくなげ學校（旧鎌掛小学校） 3DGS</title>
+<title>しゃくなげ學校（旧鎌掛小学校）3DGS</title>
 <style>
   :root { --ink:#f4f1ea; --muted:#b9b3a6; --panel:rgba(22,20,18,.78); --line:rgba(255,255,255,.14); --accent:#e0a64a; }
   html,body { margin:0; height:100%; background:#111; color:var(--ink); font:14px/1.45 system-ui,"Noto Sans TC",sans-serif; overflow:hidden; }
@@ -18,11 +18,17 @@
   #stat { color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
   #help { color:var(--muted); font-size:12px; margin-top:6px; }
   #help kbd { background:#2a2723; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; font:11px ui-monospace,monospace; color:var(--ink); }
+  #about { color:var(--muted); font-size:12px; margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
+  #about a { color:var(--accent); }
   #load { position:fixed; inset:0; display:grid; place-items:center; pointer-events:none; }
   #load .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 18px; min-width:220px; text-align:center; }
   #bar { height:4px; background:#2a2723; border-radius:2px; margin-top:8px; overflow:hidden; }
   #bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
-  #toggle { position:fixed; right:12px; top:12px; }
+  #toggle { position:fixed; right:12px; top:12px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:8px;
+            width:40px; height:40px; font-size:18px; cursor:pointer; z-index:11; }
+  #lockhint { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); background:var(--panel); border:1px solid var(--line);
+              border-radius:999px; padding:6px 14px; font-size:13px; color:var(--muted); pointer-events:none; }
+  #lockhint kbd { background:#2a2723; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; font:11px ui-monospace,monospace; color:var(--ink); }
   .hidden { display:none !important; }
 </style>
 <script type="importmap">
@@ -35,23 +41,31 @@
 <body>
 <div id="hud">
   <h1>しゃくなげ學校（旧鎌掛小学校）・3D Gaussian Splatting</h1>
-  <div class="row"><select id="scene"></select><span id="stat"></span></div>
+  <div class="row"><select id="scene"></select><select id="lang" title="Language"></select></div>
+  <div class="row"><span id="stat"></span></div>
   <div class="row">
     <button id="prev" title="上一個拍攝點 ([)">◀ 路線</button>
     <button id="next" title="下一個拍攝點 (])">路線 ▶</button>
     <button id="reset" title="回到起點 (0)">起點</button>
   </div>
-  <div class="row"><label for="speed">速度</label><input id="speed" type="range" min="0.3" max="6" step="0.1" value="1.5"><span id="speedv">1.5 m/s</span></div>
+  <div class="row"><label for="speed" id="speedl">速度</label><input id="speed" type="range" min="0.3" max="6" step="0.1" value="1.5"><span id="speedv">1.5 m/s</span></div>
   <div id="help">
-    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動　<kbd>Q</kbd><kbd>E</kbd> 下/上　拖曳滑鼠 轉向<br>
-    <kbd>Shift</kbd> 加速　<kbd>[</kbd><kbd>]</kbd> 沿拍攝路線跳點　<kbd>0</kbd> 起點　<kbd>H</kbd> 隱藏面板
+    點一下畫面鎖定滑鼠、移動滑鼠轉向，<kbd>Esc</kbd> 解除<br>
+    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 前左後右　<kbd>Space</kbd> 上　<kbd>Shift</kbd> 下　<kbd>Ctrl</kbd> 或連按兩下 <kbd>W</kbd> 加速<br>
+    滾輪 放大縮小（按中鍵還原）　<kbd>F</kbd> 全螢幕　<kbd>[</kbd><kbd>]</kbd> 沿拍攝路線跳點　<kbd>0</kbd> 起點　<kbd>H</kbd> 隱藏面板
   </div>
+  <div id="about"></div>
 </div>
+<button id="toggle" title="顯示/隱藏面板 (H)">☰</button>
+<div id="lockhint">點一下畫面鎖定滑鼠・<kbd>Esc</kbd> 解除</div>
 <div id="load"><div class="box"><div id="loadtxt">載入中…</div><div id="bar"><i></i></div></div></div>
 
 <script type="module">
 import * as THREE from "three";
 import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
+import { Joysticks, shouldShowJoysticks } from "./joystick.js";
+import { FlyControls } from "./fly.js";
+import { LANGS, STR, pickLang, saveLang } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -63,8 +77,44 @@ scene.background = new THREE.Color(0x111111);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.02, 500);
 const spark = new SparkRenderer({ renderer, blurAmount: 0.3 }); // trained with gsplat antialiased mode
 scene.add(spark);
-const controls = new SparkControls({ canvas: renderer.domElement });
-controls.fpsMovement.moveSpeed = 1.5;
+let lang = pickLang(), L = STR[lang];
+let statFn = null; // re-renders the status line after a language change
+$("loadtxt").textContent = L.loading; document.documentElement.lang = lang; document.title = L.title;
+let speed = 1.5; // m/s
+// touch devices (or ?joy=1): two joysticks + drag to look (SparkControls). Desktop: Minecraft-style flight (fly.js).
+const touch = shouldShowJoysticks();
+const controls = touch ? new SparkControls({ canvas: renderer.domElement }) : null;
+if (controls) controls.fpsMovement.moveSpeed = speed;
+const joy = touch ? new Joysticks({ getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
+const fly = touch ? null : new FlyControls({ canvas: renderer.domElement, getSpeed: () => speed,
+  onLockChange: (on) => $("lockhint").classList.toggle("hidden", on) });
+if (touch) $("lockhint").classList.add("hidden");
+const sceneName = (m) => L.scenes[m.id] ?? m.name;
+function setStat(fn) { statFn = fn; $("stat").textContent = fn(); }
+function applyLang() {
+  L = STR[lang];
+  document.documentElement.lang = lang; document.title = L.title;
+  document.querySelector("#hud h1").textContent = L.title;
+  for (const [id, k, tip] of [["prev", "prev", "prevTip"], ["next", "next", "nextTip"], ["reset", "reset", "resetTip"]]) { $(id).textContent = L[k]; $(id).title = L[tip]; }
+  $("toggle").title = L.toggleTip; $("lang").title = L.lang; $("speedl").textContent = L.speed;
+  $("help").innerHTML = touch ? L.helpTouch : L.helpDesktop;
+  $("lockhint").innerHTML = L.lockhint; $("about").innerHTML = L.about;
+  joy?.setLabels(L.joyMove, L.joyLook);
+  for (const o of $("scene").options) o.textContent = sceneName(metas[+o.value]);
+  if (statFn) $("stat").textContent = statFn();
+}
+for (const [k, v] of Object.entries(LANGS)) $("lang").add(new Option(v, k));
+$("lang").value = lang;
+$("lang").onchange = () => { lang = $("lang").value; saveLang(lang); applyLang(); $("lang").blur(); };
+function setSpeed(v) { speed = Math.min(6, Math.max(0.3, v)); if (controls) controls.fpsMovement.moveSpeed = speed;
+  $("speed").value = speed; $("speedv").textContent = `${speed.toFixed(1)} m/s`; }
+// wheel = zoom (field of view); the mouse turns proportionally slower when zoomed in. Middle click resets.
+const FOV0 = camera.fov;
+function setFov(f) { camera.fov = Math.min(100, Math.max(12, f)); camera.updateProjectionMatrix(); if (fly) fly.zoom = FOV0 / camera.fov; }
+renderer.domElement.addEventListener("wheel", (e) => { e.preventDefault(); setFov(camera.fov * (e.deltaY < 0 ? 1 / 1.1 : 1.1)); }, { passive: false });
+renderer.domElement.addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); setFov(FOV0); } });
+for (const b of document.querySelectorAll("#hud button, #toggle")) b.addEventListener("click", () => b.blur()); // keep Space for flying
+$("toggle").onclick = () => $("hud").classList.toggle("hidden");
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 let metas = [], cur = null, mesh = null, wp = 0;
@@ -81,16 +131,16 @@ function step(d) {
   if (!cur) return;
   wp = (wp + d + cur.waypoints.length) % cur.waypoints.length;
   goto(cur.waypoints[wp]);
-  $("stat").textContent = `點 ${wp + 1}/${cur.waypoints.length}`;
+  setStat(() => L.point(wp + 1, cur.waypoints.length));
 }
 async function load(i) {
   cur = metas[i]; wp = 0;
   if (mesh) { scene.remove(mesh); mesh.dispose?.(); }
-  $("load").classList.remove("hidden"); $("loadtxt").textContent = `載入 ${cur.name}…`; $("bar").firstElementChild.style.width = "0";
+  $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(sceneName(cur)); $("bar").firstElementChild.style.width = "0";
   mesh = new SplatMesh({
     url: cur.url,
     onProgress: (e) => { if (e.lengthComputable) { const f = e.loaded / e.total; $("bar").firstElementChild.style.width = `${(f * 100).toFixed(0)}%`;
-      $("loadtxt").textContent = `載入 ${cur.name}… ${(e.loaded / 1e6).toFixed(0)} / ${(e.total / 1e6).toFixed(0)} MB`; } },
+      $("loadtxt").textContent = `${L.loadingScene(sceneName(cur))} ${(e.loaded / 1e6).toFixed(0)} / ${(e.total / 1e6).toFixed(0)} MB`; } },
   });
   mesh.quaternion.fromArray(cur.quat);
   mesh.position.fromArray(cur.pos);
@@ -98,19 +148,22 @@ async function load(i) {
   goto(cur.start);
   await mesh.initialized;
   $("load").classList.add("hidden");
-  $("stat").textContent = `${(mesh.packedSplats?.numSplats ?? mesh.numSplats ?? 0).toLocaleString()} splats・路線 ${cur.path_len_m.toFixed(0)} m`;
-  history.replaceState(null, "", `?scene=${encodeURIComponent(cur.id)}`);
+  const nSplats = (mesh.packedSplats?.numSplats ?? mesh.numSplats ?? 0).toLocaleString(), len = cur.path_len_m.toFixed(0);
+  setStat(() => L.stat(nSplats, len));
+  params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
 
 metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
-for (const [i, m] of metas.entries()) $("scene").add(new Option(m.name, i));
+for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
+applyLang();
 const want = metas.findIndex((m) => m.id === params.get("scene"));
 $("scene").value = String(Math.max(0, want));
-$("scene").onchange = () => load(+$("scene").value);
+$("scene").onchange = () => { load(+$("scene").value); $("scene").blur(); };
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("reset").onclick = () => { wp = 0; goto(cur.start); };
-$("speed").oninput = () => { controls.fpsMovement.moveSpeed = +$("speed").value; $("speedv").textContent = `${(+$("speed").value).toFixed(1)} m/s`; };
+$("speed").oninput = () => setSpeed(+$("speed").value);
+$("speed").onchange = () => $("speed").blur();
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
   if (e.key === "[") step(-1); else if (e.key === "]") step(1);
@@ -118,7 +171,8 @@ addEventListener("keydown", (e) => {
   else if (e.key === "0") { wp = 0; goto(cur.start); }
 });
 await load(+$("scene").value);
-renderer.setAnimationLoop(() => { controls.update(camera); renderer.render(scene, camera); });
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => { const dt = clock.getDelta(); controls?.update(camera); joy?.update(camera, dt); fly?.update(camera, dt); renderer.render(scene, camera); });
 </script>
 </body>
 </html>
