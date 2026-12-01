@@ -17,6 +17,7 @@ export class FlyControls {
     this.sens = sensitivity;
     this.keys = new Set();
     this.dx = 0; this.dy = 0;            // accumulated mouse movement since the last update
+    this.zoom = 1;                        // set by the page: >1 when zoomed in, so the mouse turns proportionally slower
     this.locked = false;
     this.dragging = false;
     this.tapSprint = false; this._lastW = -1e9;
@@ -86,8 +87,9 @@ export class FlyControls {
     dt = Math.min(dt, 0.1);
     if (this.dx || this.dy) {
       const e = this._e.setFromQuaternion(camera.quaternion, "YXZ");
-      e.y -= this.dx * this.sens;
-      e.x = THREE.MathUtils.clamp(e.x - this.dy * this.sens, -1.55, 1.55);
+      const k = this.sens / this.zoom;
+      e.y -= this.dx * k;
+      e.x = THREE.MathUtils.clamp(e.x - this.dy * k, -1.55, 1.55);
       e.z = 0;
       camera.quaternion.setFromEuler(e);
       this.dx = this.dy = 0;
