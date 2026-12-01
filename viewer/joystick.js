@@ -61,12 +61,12 @@ export function shouldShowJoysticks() {
 }
 
 export class Joysticks {
-  constructor({ getSpeed, turnRate = 100, pitchRate = 70 } = {}) {
+  constructor({ getSpeed, turnRate = 100, pitchRate = 70, labels = ["移動", "轉向"] } = {}) {
     const style = document.createElement("style");
     style.textContent = CSS;
     document.head.appendChild(style);
-    this.move = makeStick("left", "移動");
-    this.look = makeStick("right", "轉向");
+    this.move = makeStick("left", labels[0]);
+    this.look = makeStick("right", labels[1]);
     document.body.append(this.move.el, this.look.el);
     this.getSpeed = getSpeed ?? (() => 1.5);
     this.turnRate = THREE.MathUtils.degToRad(turnRate);
@@ -75,6 +75,11 @@ export class Joysticks {
     this._f = new THREE.Vector3();
     this._r = new THREE.Vector3();
     this._up = new THREE.Vector3(0, 1, 0);
+  }
+
+  setLabels(move, look) {
+    this.move.el.querySelector("b").textContent = move;
+    this.look.el.querySelector("b").textContent = look;
   }
 
   get active() { return this.move.id !== null || this.look.id !== null; }
