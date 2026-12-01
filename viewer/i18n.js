@@ -18,8 +18,8 @@ export const STR = {
     loading: "載入中…", loadingScene: (n) => `載入 ${n}…`,
     stat: (n, m) => `${n} splats・路線 ${m} m`, point: (i, n) => `點 ${i}/${n}`,
     joyMove: "移動", joyLook: "轉向",
-    about: `以 Insta360 ONE X2 全景影片重建（2026 年 6 月拍攝），已移除人物。<br>範圍是校舍室內 1F・2F；仍在使用中的職員室沒有建模。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub 原始碼</a>`,
-    scenes: { kaigake_v1: "校舍室內 1F・2F" },
+    about: `以 Insta360 ONE X2 全景影片重建（2026 年 6 月拍攝），已移除人物。<br>範圍是校舍室內 1F・2F。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub 原始碼</a>`,
+    scenes: { kaigake_v3: "校舍室內 1F・2F" },
   },
   ja: {
     title: "しゃくなげ學校（旧鎌掛小学校）・3D Gaussian Splatting",
@@ -33,8 +33,8 @@ export const STR = {
     loading: "読み込み中…", loadingScene: (n) => `${n} を読み込み中…`,
     stat: (n, m) => `${n} splats・ルート ${m} m`, point: (i, n) => `地点 ${i}/${n}`,
     joyMove: "移動", joyLook: "視点",
-    about: `Insta360 ONE X2 の360°動画から再構成（2026年6月撮影）。人物は除去しています。<br>校舎内の1F・2Fが対象です。現在も使われている職員室は再現していません。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub（ソースコード）</a>`,
-    scenes: { kaigake_v1: "校舎内 1F・2F" },
+    about: `Insta360 ONE X2 の360°動画から再構成（2026年6月撮影）。人物は除去しています。<br>校舎内の1F・2Fが対象です。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub（ソースコード）</a>`,
+    scenes: { kaigake_v3: "校舎内 1F・2F" },
   },
   en: {
     title: "Shakunage Gakkō (Former Kaigake Elementary School) · 3D Gaussian Splatting",
@@ -48,8 +48,8 @@ export const STR = {
     loading: "Loading…", loadingScene: (n) => `Loading ${n}…`,
     stat: (n, m) => `${n} splats · route ${m} m`, point: (i, n) => `Point ${i}/${n}`,
     joyMove: "Move", joyLook: "Look",
-    about: `Reconstructed from Insta360 ONE X2 360° video (captured June 2026), with people removed.<br>It covers the school interior, 1F and 2F. The staff room, which is still in use, is not modelled.<br>By kennyfs · <a href="${REPO}" target="_blank" rel="noopener">source on GitHub</a>`,
-    scenes: { kaigake_v1: "School interior, 1F–2F" },
+    about: `Reconstructed from Insta360 ONE X2 360° video (captured June 2026), with people removed.<br>It covers the school interior, 1F and 2F.<br>By kennyfs · <a href="${REPO}" target="_blank" rel="noopener">source on GitHub</a>`,
+    scenes: { kaigake_v3: "School interior, 1F–2F" },
   },
 };
 
