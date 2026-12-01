@@ -30,12 +30,17 @@ ap.add_argument("--yaw_deg", type=float, default=0.0)
 ap.add_argument("--pitch_deg", type=float, default=0.0)
 ap.add_argument("--segs", default="")
 ap.add_argument("--frames_dir", default="")
+ap.add_argument("--frange", default="", help="F0-F1: only path frames whose frame number is in this range")
+ap.add_argument("--still_every", type=int, default=0, help="save a still every N path samples (default sub*15)")
 ap.add_argument("--up", default="auto", help="'x,y,z', or auto: +Z if scene.json has a non-identity transform, else -mean(cam y)")
 a = ap.parse_args()
 dev = "cuda"
 scene = json.load(open(os.path.join(a.data, "scene.json")))
 fr = [f for f in scene["frames"] if f["view"] == a.view and (not a.segs or f["frame_key"].split("_")[0] in a.segs.split(","))]
 fr.sort(key=lambda f: f["frame_key"])
+if a.frange:
+    _f0, _f1 = map(int, a.frange.split("-"))
+    fr = [f for f in fr if _f0 <= int(f["frame_key"].split("_")[1]) <= _f1]
 W2C = np.array([f["w2c"] for f in fr])
 R = W2C[:, :3, :3]
 t = W2C[:, :3, 3]
@@ -104,7 +109,7 @@ for i, (c, fw) in enumerate(zip(Ci, Fi)):
                                   sh_degree=sh_deg, packed=False, rasterize_mode="antialiased")
     im = (img[0].clamp(0, 1) * 255).byte().cpu().numpy()
     proc.stdin.write(im.tobytes())
-    if a.frames_dir and i % (a.sub * 15) == 0:
+    if a.frames_dir and i % (a.still_every or a.sub * 15) == 0:
         import imageio.v2 as iio
         iio.imwrite(os.path.join(a.frames_dir, f"still_{i:05d}.jpg"), im, quality=90)
 proc.stdin.close()
