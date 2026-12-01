@@ -15,3 +15,8 @@ floater pruning → SPZ + viewer.
 
 Machine-specific and private settings are kept out of the repo: copy `local.env.example` to `local.env` (gitignored).
 Run `scripts/install_hooks.sh` once per clone; the hooks run `scripts/privacy_check.sh` before every commit and push.
+
+## License
+
+GPL-3.0 (`LICENSE.md`). The vendored gsplat example code in `colab/ref/` keeps its Apache-2.0 license (`colab/ref/LICENSE`,
+`colab/ref/NOTICE.md`); Apache-2.0 code can be combined with GPL-3.0 code.
