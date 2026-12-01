@@ -88,7 +88,21 @@ if (controls) controls.fpsMovement.moveSpeed = speed;
 const joy = touch ? new Joysticks({ getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
 const fly = touch ? null : new FlyControls({ canvas: renderer.domElement, getSpeed: () => speed,
   onLockChange: (on) => $("lockhint").classList.toggle("hidden", on) });
-if (touch) $("lockhint").classList.add("hidden");
+if (touch) {
+  // Phones in landscape lose much of the height to the address bar: a tap on the view enters fullscreen.
+  // (iPhone Safari has no element fullscreen; there the hint never shows.)
+  const root = document.documentElement, canFs = !!root.requestFullscreen, land = matchMedia("(orientation: landscape)");
+  const wantFs = () => canFs && land.matches && !document.fullscreenElement;
+  const updHint = () => $("lockhint").classList.toggle("hidden", !wantFs());
+  let down = null;
+  renderer.domElement.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  renderer.domElement.addEventListener("pointerup", (e) => {  // a tap, not a look-around drag
+    const tap = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && performance.now() - down.t < 400;
+    down = null;
+    if (tap && wantFs()) root.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+  });
+  land.addEventListener("change", updHint); document.addEventListener("fullscreenchange", updHint); updHint();
+}
 const sceneName = (m) => L.scenes[m.id] ?? m.name;
 function setStat(fn) { statFn = fn; $("stat").textContent = fn(); }
 function applyLang() {
@@ -98,7 +112,7 @@ function applyLang() {
   for (const [id, k, tip] of [["prev", "prev", "prevTip"], ["next", "next", "nextTip"], ["reset", "reset", "resetTip"]]) { $(id).textContent = L[k]; $(id).title = L[tip]; }
   $("toggle").title = L.toggleTip; $("lang").title = L.lang; $("speedl").textContent = L.speed;
   $("help").innerHTML = touch ? L.helpTouch : L.helpDesktop;
-  $("lockhint").innerHTML = L.lockhint; $("about").innerHTML = L.about;
+  $("lockhint").innerHTML = touch ? L.fsHint : L.lockhint; $("about").innerHTML = L.about;
   joy?.setLabels(L.joyMove, L.joyLook);
   for (const o of $("scene").options) o.textContent = sceneName(metas[+o.value]);
   if (statFn) $("stat").textContent = statFn();
