@@ -22,6 +22,7 @@ ap.add_argument("root")
 ap.add_argument("out")
 ap.add_argument("--views", default="L1C,L1L,L1R,L1U,L1D,L0L,L0R,L0U")
 ap.add_argument("--threads", type=int, default=24)
+ap.add_argument("--match_threads", type=int, default=0, help="matching threads; COLMAP runs a matcher AND a verifier pool of this size, so peak runnable threads ~2x (default threads//2)")
 ap.add_argument("--max_features", type=int, default=4096)
 ap.add_argument("--overlap", type=int, default=10)
 ap.add_argument("--mapper", default="global")
@@ -34,6 +35,10 @@ ap.add_argument("--vocab", default="", help="vocab tree (faiss) for retrieval pa
 ap.add_argument("--vocab_views", default="L1C,L1L,L1R,L0L,L0R", help="query views for retrieval")
 ap.add_argument("--vocab_every", type=int, default=2, help="query every k-th frame")
 ap.add_argument("--vocab_k", type=int, default=15)
+ap.add_argument("--vocab_min_gap", type=int, default=0,
+                help=">0: retrieve vocab_k candidates per query, drop pairs whose frame indices differ by < this "
+                     "(same segment only; sequential pairs cover those), keep the best --vocab_keep per query")
+ap.add_argument("--vocab_keep", type=int, default=8)
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 db_path = os.path.join(a.out, "database.db")
@@ -112,7 +117,7 @@ def smart_pairs():
 if "match" in steps:
     t = tic()
     mo = pycolmap.FeatureMatchingOptions()
-    mo.num_threads = a.threads
+    mo.num_threads = a.match_threads or max(1, a.threads // 2)
     mo.use_gpu = False
     mo.skip_image_pairs_in_same_frame = True
     vo = pycolmap.TwoViewGeometryOptions()
@@ -148,10 +153,36 @@ if "match" in steps:
         vt = pycolmap.VocabTreePairingOptions()
         vt.vocab_tree_path = a.vocab
         vt.num_images = a.vocab_k
-        vt.match_list_path = qf
-        vt.num_threads = a.threads
-        pycolmap.match_vocabtree(db_path, matching_options=mo, pairing_options=vt, verification_options=vo,
-                                 device=pycolmap.Device.cpu)
+        if a.vocab_min_gap > 0:
+            vt.num_threads = a.threads
+            db = pycolmap.Database.open(db_path)
+            n2i = {im.name: im.image_id for im in db.read_all_images()}
+            i2n = {v: k for k, v in n2i.items()}
+            gen = pycolmap.VocabTreePairGenerator(vt, db, [n2i[x] for x in q if x in n2i])
+            cand = gen.all_pairs()
+            db.close()
+            seg_idx = lambda n: (n.split("/")[1].split("_")[0], int(n.split("/")[1].split("_")[1].split(".")[0]))  # noqa: E731
+            kept, per_q = [], {}
+            for i1, i2 in cand:
+                n1, n2 = i2n[i1], i2n[i2]
+                (s1, f1), (s2, f2) = seg_idx(n1), seg_idx(n2)
+                near = s1 == s2 and abs(f1 - f2) < a.vocab_min_gap  # other segments always count as far
+                if near or per_q.get(i1, 0) >= a.vocab_keep:
+                    continue
+                per_q[i1] = per_q.get(i1, 0) + 1
+                kept.append((n1, n2))
+            pf = os.path.join(a.out, "pairs_vocab_far.txt")
+            with open(pf, "w") as fh:
+                fh.writelines(f"{x} {y}\n" for x, y in kept)
+            print(f"vocab: {len(cand)} candidates, {len(kept)} far pairs (gap >= {a.vocab_min_gap}) kept", flush=True)
+            log["n_vocab_cand"], log["n_vocab_far"] = len(cand), len(kept)
+            ip = pycolmap.ImportedPairingOptions()
+            ip.match_list_path = pf
+            pycolmap.match_image_pairs(db_path, matching_options=mo, pairing_options=ip, verification_options=vo,
+                                       device=pycolmap.Device.cpu)
+        else:
+            pycolmap.match_vocabtree(db_path, matching_options=mo, pairing_options=vt, verification_options=vo,
+                                     device=pycolmap.Device.cpu)
         log["match_vocab_s"] = time.time() - t
         log["n_vocab_queries"] = len(q)
         print("match vocab", log["match_vocab_s"], len(q), "queries", flush=True)

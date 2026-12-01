@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Common Colab VM setup (idempotent). Expects /content/rclone.conf, /content/xfer_key, /content/code.tar
 set -uo pipefail
-mkdir -p /root/.config/rclone && cp --update=none /content/rclone.conf /root/.config/rclone/rclone.conf; chmod 600 /root/.config/rclone/rclone.conf
+mkdir -p /root/.config/rclone && cp -f /content/rclone.conf /root/.config/rclone/rclone.conf; chmod 600 /root/.config/rclone/rclone.conf
 [ -x /usr/local/bin/rclone ] || (cd /tmp && curl -fsSL -o rc.zip https://downloads.rclone.org/rclone-current-linux-amd64.zip && unzip -oq rc.zip && cp rclone-*-linux-amd64/rclone /usr/local/bin/)
 mkdir -p /root/.ssh && cp /content/xfer_key /root/.ssh/xfer && chmod 600 /root/.ssh/xfer
 mkdir -p /content/code && tar xf /content/code.tar -C /content/code
