@@ -205,6 +205,24 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   the workstation's xfer directory.
 
 
+- **A weakly linked room was misplaced by the global mapper; fix it locally, not globally.** The start classroom
+  (0–16.5 s) joins the rest only through a doorway, with few observations at 19.5–21 s. GLOMAP's global positioning
+  put it in the wrong place: the walking speed over 16.5–20 s came out 5× the median (`sfm_checks.py`, speed.png).
+  - What did NOT work: adding exhaustive pairs across the weak link (8–26 s, 95k pairs) and re-running global mapping.
+    The link was fixed, but the new solve broke elsewhere (a 48× jump at 99 s and a 3× scale change after 262 s).
+    Global positioning is not stable under small changes of the view graph on this capture.
+  - What worked: `scripts/reregister_frames.py DB IMAGES MODEL OUT --frames 0-484`. It deregisters the misplaced
+    frames and continues incremental mapping with `fix_existing_frames`, so only those frames are re-registered and
+    refined. 60 rig frames took 13 min; all other poses stay identical. Result: 0 speed jumps.
+  - Run `sfm_checks.py` on every model. A registered-frames count of 100% says nothing about such errors.
+- **Steps must scale with the number of images.** A 3000-step smoke run on all 13,860 images gave fog (PSNR 14.6):
+  each image was seen 0.2 times, so the Gaussians were still the initial dots. Smoke-test on a subset of frames
+  (`TOYO_ONLY`), and size the full run by passes per image (Toyosato M0: 40k steps for 4,730 images, about 8.5 passes).
+- **Sharing one Colab session between two sites** (one GPU session per account is all Colab gives). Keep each site's
+  files on the VM namespaced: here `/content/kai_code`, `/content/kai_rclone.conf` with `RCLONE_CONFIG` exported from
+  `vm.env`, data in `/content/kd`, results in `/content/kr_*`. Both CLIs can track the same endpoint. Whoever
+  finishes last stops the session; post every start and end in the shared notes.
+
 ### Privacy exclusions at Kaigake (people and a room)
 - **People: a verified allowlist, not a classifier threshold.** At a site with few visitors, most YOLO hits (conf 0.2)
   are furniture, bags, tarps, plush toys, standees and posters, and the CLIP real-vs-drawn scores call photographic
