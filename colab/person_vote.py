@@ -12,6 +12,8 @@ U's per-view maximum is the floater importance of prune_splats.py (same conventi
 usage: python person_vote.py DATA CKPT OUT [--every 2] [--frac 0.3,0.4,0.5,0.6] [--imp_thr 2]
                              [--probe "x,y,z,r;..." (scene coords, metres)]
   DATA needs scene.json, images/, masks_train/ and masks_vote/ (scripts/person_masks2.py --mode compose --vote_dir).
+  --rule count (default): each view casts one vote (person if the gaussian's weight there is mostly on person pixels),
+  so near views, where the photographer hides the floor, do not dominate. --rule weight: summed weights.
   Writes OUT/vote.pt, OUT/vote_eval.json, OUT/probe_views.json, OUT/keep_<frac>.pt (bool, len N).
 """
 import argparse
@@ -39,6 +41,9 @@ ap.add_argument("--frac", default="0.3,0.4,0.5,0.6")
 ap.add_argument("--min_p", type=float, default=1.0, help="min summed person weight for a person label")
 ap.add_argument("--imp_thr", type=float, default=2.0, help="floater threshold on max single-view clean weight (0=off)")
 ap.add_argument("--probe", default="")
+ap.add_argument("--rule", default="count", choices=["count", "weight"])
+ap.add_argument("--min_view_w", type=float, default=0.5, help="count rule: min weight for a view to vote")
+ap.add_argument("--min_votes", type=float, default=3, help="count rule: min person votes")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 dev = "cuda"
@@ -69,6 +74,8 @@ def cam(d):
 
 U = torch.zeros(N, device=dev)
 P = torch.zeros(N, device=dev)
+Vu = torch.zeros(N, device=dev)  # one vote per view: which pixel class dominates this gaussian's weight in that view
+Vp = torch.zeros(N, device=dev)
 Umax = torch.zeros(N, device=dev)
 idx = list(range(0, len(train), a.every))
 for n, i in enumerate(idx):
@@ -86,6 +93,9 @@ for n, i in enumerate(idx):
     g = feat.grad.detach()
     U += g[:, 0]
     P += g[:, 1]
+    seen = (g[:, 0] + g[:, 1]) > a.min_view_w
+    Vp += (seen & (g[:, 1] > g[:, 0])).float()
+    Vu += (seen & (g[:, 1] <= g[:, 0])).float()
     Umax = torch.maximum(Umax, g[:, 0])
     for pr in probes:
         u, p = float(g[pr["sel"], 0].sum()), float(g[pr["sel"], 1].sum())
@@ -93,8 +103,12 @@ for n, i in enumerate(idx):
             pr["views"].append({"image": f["image"], "u": round(u, 1), "p": round(p, 1)})
     if n % 200 == 0:
         print(f"vote {n}/{len(idx)}", flush=True)
-torch.save({"U": U.cpu(), "P": P.cpu(), "Umax": Umax.cpu(), "every": a.every}, os.path.join(a.out, "vote.pt"))
-frac = P / (P + U + 1e-6)
+torch.save({"U": U.cpu(), "P": P.cpu(), "Umax": Umax.cpu(), "Vu": Vu.cpu(), "Vp": Vp.cpu(), "every": a.every},
+           os.path.join(a.out, "vote.pt"))
+if a.rule == "weight":
+    frac, enough = P / (P + U + 1e-6), P >= a.min_p
+else:  # "count": share of views (each view one vote) in which the gaussian is mostly on person pixels
+    frac, enough = Vp / (Vp + Vu + 1e-6), Vp >= a.min_votes
 
 
 @torch.no_grad()
@@ -117,7 +131,7 @@ res = {"N": N, "views_used": len(idx), "base_psnr": psnr_val(torch.ones(N, dtype
 res["floater_only"]["psnr"] = psnr_val(flo)
 print("base", res["base_psnr"], "floater-pruned", res["floater_only"], flush=True)
 for t in [float(x) for x in a.frac.split(",")]:
-    person = (frac >= t) & (P >= a.min_p)
+    person = (frac >= t) & enough
     keep = flo & ~person
     r = {"person": int(person.sum()), "person_and_kept_by_floater_rule": int((person & flo).sum()), "kept": int(keep.sum()),
          "psnr": psnr_val(keep), "probes": [float((person[pr["sel"]]).float().mean()) if pr["n"] else None for pr in probes]}

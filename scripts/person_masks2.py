@@ -45,8 +45,9 @@ ap.add_argument("--shard", default="0/1")
 ap.add_argument("--mode", default="detect", choices=["detect", "compose"])
 ap.add_argument("--zone_test", type=float, default=0.3)
 ap.add_argument("--zone_always", type=float, default=0.5)
-ap.add_argument("--vote_dir", default="", help="compose: also write ROOT/VOTE_DIR/VIEW/<name>.png = 255 keep, 128 real-person "
-                "instance (dilated, valid), 0 other; input of colab/person_vote.py")
+ap.add_argument("--vote_max_area", type=float, default=0.15, help="vote masks skip person boxes larger than this image fraction")
+ap.add_argument("--vote_dir", default="", help="compose: also write ROOT/VOTE_DIR/VIEW/<name>.png = 255 keep, 128 real person "
+                "outside the photographer zone (dilated, valid), 0 other; input of colab/person_vote.py")
 a = ap.parse_args()
 si, sn = map(int, a.shard.split("/"))
 dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -131,6 +132,7 @@ def compose(v):
     n_real = n_zone = 0
     for f, d in D.items():
         real = np.zeros((H, W), np.uint8)
+        others = np.zeros((H, W), np.uint8)  # real people outside the photographer zone (votes in person_vote.py)
         for b, p, polys in zip(d["boxes"], d[a.p_key], d.get("polys", [[]] * len(d["boxes"]))):
             x0, y0, x1, y1 = [int(round(t)) for t in b]
             bz = zone[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
@@ -138,15 +140,21 @@ def compose(v):
             if p >= a.p_real or in_zone:
                 n_real += 1
                 n_zone += int(in_zone and p < a.p_real)
-                if polys:
-                    cv2.fillPoly(real, [np.array(q, np.int32) for q in polys], 1)
-                else:
-                    real[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = 1
+                big = (x1 - x0) * (y1 - y0) > a.vote_max_area * W * H  # close-ups are mostly the photographer
+                tgt = [real] if (in_zone or big) else [real, others]
+                for m in tgt:
+                    if polys:
+                        cv2.fillPoly(m, [np.array(q, np.int32) for q in polys], 1)
+                    else:
+                        m[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = 1
         dil = cv2.dilate(real, ker) > 0
         keep = vr_valid & ~dil & ~nadir & ~always
         cv2.imwrite(os.path.join(a.root, "masks_train", v, os.path.basename(f)[:-5] + ".png"), keep.astype(np.uint8) * 255)
         if a.vote_dir:
-            vote = np.where(keep, 255, np.where(dil & vr_valid, 128, 0)).astype(np.uint8)
+            # 128 = other people only: the photographer (zone instances) occludes the floor next to the path in many
+            # near views, which would vote that floor away.
+            dil_o = cv2.dilate(others, ker) > 0
+            vote = np.where(keep, 255, np.where(dil_o & vr_valid, 128, 0)).astype(np.uint8)
             cv2.imwrite(os.path.join(a.root, a.vote_dir, v, os.path.basename(f)[:-5] + ".png"), vote)
         n += 1
     print(f"compose {v}: {len(D)} images, real instances {n_real} (zone-rescued {n_zone}), always-masked {always.mean():.3f}",
