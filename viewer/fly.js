@@ -1,0 +1,108 @@
+// Desktop controls modelled on Minecraft creative flight.
+//   W A S D   move horizontally relative to where you look (pitch does not change height)
+//   Space / Shift   up / down        Ctrl (or double-tap W)   sprint
+//   click the view  lock the mouse (Pointer Lock): moving the mouse looks around; Esc releases it
+//   F   fullscreen. In fullscreen Chrome lets the page keep Ctrl+W (Keyboard Lock), so sprinting cannot close the tab.
+// Without pointer lock (unsupported or refused) dragging with the left button looks around instead.
+import * as THREE from "three";
+
+const MOVE_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
+  "KeyQ", "KeyE"]);
+
+export class FlyControls {
+  constructor({ canvas, getSpeed, sprint = 3, sensitivity = 0.0022, onLockChange } = {}) {
+    this.canvas = canvas;
+    this.getSpeed = getSpeed ?? (() => 1.5);
+    this.sprint = sprint;
+    this.sens = sensitivity;
+    this.keys = new Set();
+    this.dx = 0; this.dy = 0;            // accumulated mouse movement since the last update
+    this.locked = false;
+    this.dragging = false;
+    this.tapSprint = false; this._lastW = -1e9;
+    this._e = new THREE.Euler(0, 0, 0, "YXZ");
+    this._f = new THREE.Vector3(); this._r = new THREE.Vector3();
+
+    const typing = (e) => ["INPUT", "SELECT", "TEXTAREA"].includes(e.target?.tagName);
+    addEventListener("keydown", (e) => {
+      if (typing(e)) return;
+      if (e.code === "KeyF" && !e.repeat) { this.toggleFullscreen(); return; }
+      if (!MOVE_CODES.has(e.code)) return;
+      e.preventDefault();                 // Space would scroll or click a focused button, Ctrl+S/D open dialogs
+      if (e.code === "KeyW" && !e.repeat) {
+        const now = performance.now();
+        if (now - this._lastW < 280) this.tapSprint = true;
+        this._lastW = now;
+      }
+      this.keys.add(e.code);
+    });
+    addEventListener("keyup", (e) => {
+      this.keys.delete(e.code);
+      if (e.code === "KeyW") this.tapSprint = false;
+    });
+    addEventListener("blur", () => { this.keys.clear(); this.tapSprint = false; });
+    // Ctrl+W cannot be cancelled outside fullscreen: ask before the tab closes while Ctrl is held.
+    addEventListener("beforeunload", (e) => {
+      if (this.keys.has("ControlLeft") || this.keys.has("ControlRight")) { e.preventDefault(); e.returnValue = ""; }
+    });
+
+    canvas.addEventListener("click", () => { if (!this.locked) this.lock(); });
+    document.addEventListener("pointerlockchange", () => {
+      this.locked = document.pointerLockElement === canvas;
+      if (!this.locked) { this.keys.clear(); this.tapSprint = false; }
+      onLockChange?.(this.locked);
+    });
+    document.addEventListener("pointerlockerror", () => onLockChange?.(false));
+    document.addEventListener("mousemove", (e) => {
+      if (this.locked || this.dragging) { this.dx += e.movementX; this.dy += e.movementY; }
+    });
+    canvas.addEventListener("mousedown", (e) => { if (e.button === 0 && !this.locked) this.dragging = true; });
+    addEventListener("mouseup", () => { this.dragging = false; });
+    document.addEventListener("fullscreenchange", () => {
+      if (document.fullscreenElement) navigator.keyboard?.lock?.(["KeyW", "KeyA", "KeyS", "KeyD", "KeyN", "KeyT"]).catch(() => {});
+      else navigator.keyboard?.unlock?.();
+    });
+  }
+
+  lock() {
+    const el = this.canvas;
+    if (!el.requestPointerLock) return;
+    try {
+      // raw input (no OS acceleration) where supported; fall back to the plain call
+      const p = el.requestPointerLock({ unadjustedMovement: true });
+      p?.catch?.(() => el.requestPointerLock());
+    } catch { el.requestPointerLock(); }
+  }
+
+  toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+
+  get sprinting() { return this.keys.has("ControlLeft") || this.keys.has("ControlRight") || this.tapSprint; }
+
+  // Call once per frame; dt in seconds. World up is +Y (the splat mesh is levelled).
+  update(camera, dt) {
+    dt = Math.min(dt, 0.1);
+    if (this.dx || this.dy) {
+      const e = this._e.setFromQuaternion(camera.quaternion, "YXZ");
+      e.y -= this.dx * this.sens;
+      e.x = THREE.MathUtils.clamp(e.x - this.dy * this.sens, -1.55, 1.55);
+      e.z = 0;
+      camera.quaternion.setFromEuler(e);
+      this.dx = this.dy = 0;
+    }
+    const k = this.keys;
+    const fwd = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
+    const right = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+    const up = (k.has("Space") || k.has("KeyE") ? 1 : 0) - (k.has("ShiftLeft") || k.has("ShiftRight") || k.has("KeyQ") ? 1 : 0);
+    if (!fwd && !right && !up) return;
+    const yaw = this._e.setFromQuaternion(camera.quaternion, "YXZ").y;
+    this._f.set(-Math.sin(yaw), 0, -Math.cos(yaw));   // horizontal forward: height changes only with Space / Shift
+    this._r.set(Math.cos(yaw), 0, -Math.sin(yaw));
+    let h = Math.hypot(fwd, right) || 1;               // no faster on diagonals
+    const v = this.getSpeed() * (this.sprinting ? this.sprint : 1) * dt;
+    camera.position.addScaledVector(this._f, (fwd / h) * v).addScaledVector(this._r, (right / h) * v);
+    camera.position.y += up * v;
+  }
+}
