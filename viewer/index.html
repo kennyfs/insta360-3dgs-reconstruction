@@ -22,7 +22,8 @@
   #load .box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 18px; min-width:220px; text-align:center; }
   #bar { height:4px; background:#2a2723; border-radius:2px; margin-top:8px; overflow:hidden; }
   #bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
-  #toggle { position:fixed; right:12px; top:12px; }
+  #toggle { position:fixed; right:12px; top:12px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:8px;
+            width:40px; height:40px; font-size:18px; cursor:pointer; z-index:11; }
   .hidden { display:none !important; }
 </style>
 <script type="importmap">
@@ -47,11 +48,13 @@
     <kbd>Shift</kbd> 加速　<kbd>[</kbd><kbd>]</kbd> 沿拍攝路線跳點　<kbd>0</kbd> 起點　<kbd>H</kbd> 隱藏面板
   </div>
 </div>
+<button id="toggle" title="顯示/隱藏面板 (H)">☰</button>
 <div id="load"><div class="box"><div id="loadtxt">載入中…</div><div id="bar"><i></i></div></div></div>
 
 <script type="module">
 import * as THREE from "three";
 import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
+import { Joysticks, shouldShowJoysticks } from "./joystick.js";
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -65,6 +68,10 @@ const spark = new SparkRenderer({ renderer, blurAmount: 0.3 }); // trained with 
 scene.add(spark);
 const controls = new SparkControls({ canvas: renderer.domElement });
 controls.fpsMovement.moveSpeed = 1.5;
+// touch devices (or ?joy=1): left stick moves along the view direction, right stick turns
+const joy = shouldShowJoysticks() ? new Joysticks({ getSpeed: () => controls.fpsMovement.moveSpeed }) : null;
+if (joy) $("help").innerHTML = "左搖桿：前後左右移動（抬頭往前推會往上）　右搖桿：轉向<br>單指拖曳畫面也可轉向　◀ ▶ 沿拍攝路線跳點";
+$("toggle").onclick = () => $("hud").classList.toggle("hidden");
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
 let metas = [], cur = null, mesh = null, wp = 0;
@@ -118,7 +125,8 @@ addEventListener("keydown", (e) => {
   else if (e.key === "0") { wp = 0; goto(cur.start); }
 });
 await load(+$("scene").value);
-renderer.setAnimationLoop(() => { controls.update(camera); renderer.render(scene, camera); });
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => { const dt = clock.getDelta(); controls.update(camera); joy?.update(camera, dt); renderer.render(scene, camera); });
 </script>
 </body>
 </html>
