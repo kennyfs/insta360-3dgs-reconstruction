@@ -88,7 +88,21 @@ if (controls) controls.fpsMovement.moveSpeed = speed;
 const joy = touch ? new Joysticks({ getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
 const fly = touch ? null : new FlyControls({ canvas: renderer.domElement, getSpeed: () => speed,
   onLockChange: (on) => $("lockhint").classList.toggle("hidden", on) });
-if (touch) $("lockhint").classList.add("hidden");
+if (touch) {
+  // Phones in landscape lose much of the height to the address bar: a tap on the view enters fullscreen.
+  // (iPhone Safari has no element fullscreen; there the hint never shows.)
+  const root = document.documentElement, canFs = !!root.requestFullscreen, land = matchMedia("(orientation: landscape)");
+  const wantFs = () => canFs && land.matches && !document.fullscreenElement;
+  const updHint = () => $("lockhint").classList.toggle("hidden", !wantFs());
+  let down = null;
+  renderer.domElement.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  renderer.domElement.addEventListener("pointerup", (e) => {  // a tap, not a look-around drag
+    const tap = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 12 && performance.now() - down.t < 400;
+    down = null;
+    if (tap && wantFs()) root.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+  });
+  land.addEventListener("change", updHint); document.addEventListener("fullscreenchange", updHint); updHint();
+}
 const sceneName = (m) => L.scenes[m.id] ?? m.name;
 function setStat(fn) { statFn = fn; $("stat").textContent = fn(); }
 function applyLang() {
@@ -98,7 +112,7 @@ function applyLang() {
   for (const [id, k, tip] of [["prev", "prev", "prevTip"], ["next", "next", "nextTip"], ["reset", "reset", "resetTip"]]) { $(id).textContent = L[k]; $(id).title = L[tip]; }
   $("toggle").title = L.toggleTip; $("lang").title = L.lang; $("speedl").textContent = L.speed;
   $("help").innerHTML = touch ? L.helpTouch : L.helpDesktop;
-  $("lockhint").innerHTML = L.lockhint; $("about").innerHTML = L.about;
+  $("lockhint").innerHTML = touch ? L.fsHint : L.lockhint; $("about").innerHTML = L.about;
   joy?.setLabels(L.joyMove, L.joyLook);
   for (const o of $("scene").options) o.textContent = sceneName(metas[+o.value]);
   if (statFn) $("stat").textContent = statFn();
@@ -117,7 +131,7 @@ for (const b of document.querySelectorAll("#hud button, #toggle")) b.addEventLis
 $("toggle").onclick = () => $("hud").classList.toggle("hidden");
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
-let metas = [], cur = null, mesh = null, wp = 0;
+let metas = [], cur = null, meshes = [], wp = 0;
 const params = new URLSearchParams(location.search);
 
 function goto(w) {
@@ -135,20 +149,29 @@ function step(d) {
 }
 async function load(i) {
   cur = metas[i]; wp = 0;
-  if (mesh) { scene.remove(mesh); mesh.dispose?.(); }
-  $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(sceneName(cur)); $("bar").firstElementChild.style.width = "0";
-  mesh = new SplatMesh({
-    url: cur.url,
-    onProgress: (e) => { if (e.lengthComputable) { const f = e.loaded / e.total; $("bar").firstElementChild.style.width = `${(f * 100).toFixed(0)}%`;
-      $("loadtxt").textContent = `${L.loadingScene(sceneName(cur))} ${(e.loaded / 1e6).toFixed(0)} / ${(e.total / 1e6).toFixed(0)} MB`; } },
+  for (const m of meshes) { scene.remove(m); m.dispose?.(); }
+  // A scene is one SPZ ("url") or several ("urls": parts of one model, e.g. split to stay under a per-file size limit).
+  // All parts share the scene's quat/pos; Spark sorts the splats of all meshes together.
+  const urls = cur.urls ?? [cur.url], prog = urls.map(() => [0, 0]);
+  const name = sceneName(cur);
+  $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(name); $("bar").firstElementChild.style.width = "0";
+  const show = () => {
+    const done = prog.reduce((a, p) => a + p[0], 0), known = prog.reduce((a, p) => a + p[1], 0);
+    const total = cur.bytes ?? (prog.every((p) => p[1] > 0) ? known : 0); // "bytes" in scenes.json gives a steady total
+    if (total) $("bar").firstElementChild.style.width = `${Math.min(100, (done / total) * 100).toFixed(0)}%`;
+    $("loadtxt").textContent = `${L.loadingScene(name)} ${(done / 1e6).toFixed(0)}${total ? ` / ${(total / 1e6).toFixed(0)}` : ""} MB`;
+  };
+  meshes = urls.map((url, k) => {
+    const m = new SplatMesh({ url, onProgress: (e) => { prog[k] = [e.loaded, e.lengthComputable ? e.total : 0]; show(); } });
+    m.quaternion.fromArray(cur.quat);
+    m.position.fromArray(cur.pos);
+    scene.add(m);
+    return m;
   });
-  mesh.quaternion.fromArray(cur.quat);
-  mesh.position.fromArray(cur.pos);
-  scene.add(mesh);
   goto(cur.start);
-  await mesh.initialized;
+  await Promise.all(meshes.map((m) => m.initialized));
   $("load").classList.add("hidden");
-  const nSplats = (mesh.packedSplats?.numSplats ?? mesh.numSplats ?? 0).toLocaleString(), len = cur.path_len_m.toFixed(0);
+  const nSplats = meshes.reduce((a, m) => a + (m.packedSplats?.numSplats ?? m.numSplats ?? 0), 0).toLocaleString(), len = cur.path_len_m.toFixed(0);
   setStat(() => L.stat(nSplats, len));
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
