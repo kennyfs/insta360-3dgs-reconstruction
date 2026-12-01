@@ -39,6 +39,9 @@ ap.add_argument("--vocab_min_gap", type=int, default=0,
                 help=">0: retrieve vocab_k candidates per query, drop pairs whose frame indices differ by < this "
                      "(same segment only; sequential pairs cover those), keep the best --vocab_keep per query")
 ap.add_argument("--vocab_keep", type=int, default=8)
+ap.add_argument("--map_segs", default="", help="map step only: comma list of segments to reconstruct (pairs to other segments are ignored). "
+                "Use when segments look alike (wings, floors) and cross-segment matches are aliased.")
+ap.add_argument("--tag", default="", help="suffix for the sparse output directory and the log")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 db_path = os.path.join(a.out, "database.db")
@@ -197,11 +200,14 @@ if "match" in steps:
 
 if "map" in steps:
     t = tic()
-    sp = os.path.join(a.out, f"sparse_{a.mapper}")
+    sp = os.path.join(a.out, f"sparse_{a.mapper}{'_' + a.tag if a.tag else ''}")
+    map_names = [n for n in names if n.split("/")[1].split("_")[0] in a.map_segs.split(",")] if a.map_segs else []
     os.makedirs(sp, exist_ok=True)
     if a.mapper == "global":
         go = pycolmap.GlobalPipelineOptions()
         go.num_threads = a.threads
+        if map_names:
+            go.image_names = map_names
         for k in ("ba_refine_focal_length", "ba_refine_principal_point", "ba_refine_extra_params", "ba_refine_sensor_from_rig"):
             if hasattr(go, k):
                 setattr(go, k, False)
@@ -216,6 +222,8 @@ if "map" in steps:
     else:
         io = pycolmap.IncrementalPipelineOptions()
         io.num_threads = a.threads
+        if map_names:
+            io.image_names = map_names
         io.ba_refine_focal_length = False
         io.ba_refine_principal_point = False
         io.ba_refine_extra_params = False
@@ -233,4 +241,4 @@ if "map" in steps:
                         "points": r.num_points3D(), "mean_reproj": r.compute_mean_reprojection_error(), "per_seg_images": segs}
     log["models"] = summ
     print("map", json.dumps(log, indent=1), flush=True)
-json.dump(log, open(os.path.join(a.out, f"sfm_log_{int(time.time())}.json"), "w"), indent=1)
+json.dump(log, open(os.path.join(a.out, f"sfm_log_{a.tag + '_' if a.tag else ''}{int(time.time())}.json"), "w"), indent=1)
