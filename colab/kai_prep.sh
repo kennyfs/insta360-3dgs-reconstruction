@@ -6,7 +6,7 @@ WS=${WS_SSH:?WS_SSH missing (vm.env)}; D=/content/kd
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 {
   t0=$(date +%s)
-  bash /content/code/colab/setup_vm.sh
+  bash /content/kai_code/colab/setup_vm.sh
   mkdir -p $D
   for g in L0 L1; do
     [ -d $D/images/${g}C ] && continue

@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # Kaigake one-shot job on a Colab L4: pull data from Drive -> train (official gsplat MCMC + visible_adam) ->
 # floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
-# Env: RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
+# Env: DATA_RUN (which train_<tag> inputs to use, default RUN), SAVE (checkpoint steps, default STEPS),
+#      PRUNE_LIST (thresholds to evaluate and export as PLY, default 1,$PRUNE_THR,4; each PLY is ~250 B per Gaussian),
+#      RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
 #      substrings for smoke runs), EXTRA (more simple_trainer flags), EVAL ("7000 20000 STEPS").
 # Inputs on Drive (fallback: rsync from $WS:kai/): views_L0.tar, views_L1.tar (images/, valid/), train_$RUN/{scene.json,points.npy,masks_train.tar,room.json}
 # room.json (optional, scene coords): Gaussians inside are dropped before the renders (privacy exclusion, scripts/room_exclude.py).
 # Outputs: $WS_SSH:kai/out_$RUN/ (stats, renders, pruned PLY, transform), gk:work/kai/out_$RUN/ (same + checkpoint)
 # Log: /content/kai_chain_$RUN.log (trainer log: /content/kai_train_$RUN.log)
 set -uo pipefail
-RUN=${RUN:-v1}; STEPS=${STEPS:-40000}; CAP=${CAP:-2000000}; THR=${PRUNE_THR:-2.0}
+RUN=${RUN:-v1}; DR=${DATA_RUN:-$RUN}; STEPS=${STEPS:-40000}; CAP=${CAP:-2000000}; THR=${PRUNE_THR:-2.0}
 D=/content/kd; O=/content/kr_$RUN; WS=${WS_SSH:?WS_SSH missing (vm.env)}
 EVAL=${EVAL:-"7000 20000 $STEPS"}
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 LOG=/content/kai_chain_$RUN.log
 {
   t0=$(date +%s); el() { echo "[$1 $(( $(date +%s) - t0 ))s]"; }
-  bash /content/code/colab/setup_vm.sh
+  bash /content/kai_code/colab/setup_vm.sh
   mkdir -p $D
   for g in L0 L1; do
     [ -d $D/images/${g}C ] && continue
@@ -23,17 +25,18 @@ LOG=/content/kai_chain_$RUN.log
     [ -s /content/views_$g.tar ] || { echo "views_$g not on Drive, rsync from the workstation"; rsync -a $WS:kai/views_$g.tar /content/; }
     tar xf /content/views_$g.tar -C $D && rm /content/views_$g.tar
   done
-  rclone copy gk:work/kai/train_$RUN $D -q 2>&1 | grep -v client_id
-  [ -s $D/masks_train.tar ] && [ -s $D/scene.json ] || { echo "train_$RUN not on Drive, rsync from the workstation"; rsync -a $WS:kai/train_$RUN/ $D/; }
+  rm -f $D/scene.json $D/points.npy $D/room.json $D/masks_train.tar
+  rclone copy gk:work/kai/train_$DR $D -q 2>&1 | grep -v client_id
+  [ -s $D/masks_train.tar ] && [ -s $D/scene.json ] || { echo "train_$DR not on Drive, rsync from the workstation"; rsync -a $WS:kai/train_$DR/ $D/; }
   cd $D && rm -rf masks_train && tar xf masks_train.tar && rm masks_train.tar
   echo "images $(find $D/images -name '*.jpg' | wc -l), masks $(find $D/masks_train -name '*.png' | wc -l)"; el data
-  cd /content/code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
+  cd /content/kai_code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
     python simple_trainer.py mcmc --data_dir $D --data_factor 2 --result_dir $O --disable_viewer --disable_video \
-    --max_steps $STEPS --eval_steps $EVAL --save_steps $STEPS --save_ply --ply_steps $STEPS --antialiased \
+    --max_steps $STEPS --eval_steps $EVAL --save_steps ${SAVE:-$STEPS} --save_ply --ply_steps $STEPS --antialiased \
     --strategy.cap-max $CAP --visible_adam ${EXTRA:-} > /content/kai_train_$RUN.log 2>&1
   echo "TRAIN_RC=$?"; tail -3 /content/kai_train_$RUN.log; ls $O/stats; el train
   CK0=$(ls -t $O/ckpts/ckpt_*_rank0.pt | head -1)
-  cd /content/code/colab && python prune_splats.py $D $CK0 $O/prune --thr 1,$THR,4; el prune
+  cd /content/kai_code/colab && python prune_splats.py $D $CK0 $O/prune --thr ${PRUNE_LIST:-1,$THR,4}; el prune
   python - "$CK0" "$O/toyo_transform.json" "$O/prune/importance.pt" "$THR" "$O/ckpt_scene_pruned.pt" <<'PY'
 import json, sys, numpy as np, torch
 ck = torch.load(sys.argv[1], map_location="cpu", weights_only=False); T = np.array(json.load(open(sys.argv[2]))["transform"])

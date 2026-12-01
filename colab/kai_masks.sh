@@ -8,16 +8,16 @@ set -uo pipefail
 G=${GROUP:?GROUP=L0 or L1}
 exec > >(tee -a /content/kai_masks_$G.log) 2>&1
 export T=/content RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
-NEED_DETECT=1 NO_GSPLAT=1 bash /content/code/colab/setup_vm.sh
+NEED_DETECT=1 NO_GSPLAT=1 bash /content/kai_code/colab/setup_vm.sh
 s=$(date +%s); mkdir -p /content/kai
 rclone copy gk:work/kai/views_$G.tar /content/ -q --multi-thread-streams 8 2>&1 | grep -v client_id
 [ -s /content/views_$G.tar ] || { echo "not on Drive, rsync from the workstation"; rsync -a "${WS_SSH:?}:kai/views_$G.tar" /content/; }
 tar xf /content/views_$G.tar -C /content/kai && rm /content/views_$G.tar
 V=$(ls /content/kai/images | grep "^$G" | paste -sd,)
 echo "[pull $(( $(date +%s)-s ))s] views $V: $(find /content/kai/images -name '*.jpg' | wc -l) images"
-s=$(date +%s); python /content/code/scripts/person_masks2.py /content/kai --mode detect --views "$V" --batch 16
+s=$(date +%s); python /content/kai_code/scripts/person_masks2.py /content/kai --mode detect --views "$V" --batch 16
 echo "[detect $(( $(date +%s)-s ))s]"
-s=$(date +%s); cd /content/code && python scripts/rescore_people.py /content/kai --views "$V"
+s=$(date +%s); cd /content/kai_code && python scripts/rescore_people.py /content/kai --views "$V"
 echo "[rescore $(( $(date +%s)-s ))s]"
 cd /content/kai && tar cf /content/inst_$G.tar inst && rsync -a /content/inst_$G.tar "${WS_SSH:?}:kai/" && echo "PUSHED inst_$G.tar"
 echo KAI_MASKS_DONE

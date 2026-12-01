@@ -235,6 +235,10 @@ def cmd_masks(a):
                 continue
             fx, fy, cx, cy = f["K"]
             uv = np.stack([fx * pc[:, 0] / pc[:, 2] + cx, fy * pc[:, 1] / pc[:, 2] + cy], 1).astype(np.float32)
+            dm = np.linalg.norm(uv - np.median(uv, 0), axis=1)  # robust: drop stray points far from the cluster (the opening)
+            uv = uv[dm <= 3 * np.median(dm) + 30]
+            if len(uv) < 3:
+                continue
             cv2.fillPoly(m, [np.round(cv2.convexHull(uv).reshape(-1, 2)).astype(np.int32)], 255)
             m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * a.hull_dilate + 1, 2 * a.hull_dilate + 1)))
             mode = "hull"
