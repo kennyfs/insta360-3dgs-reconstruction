@@ -223,6 +223,17 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   `vm.env`, data in `/content/kd`, results in `/content/kr_*`. Both CLIs can track the same endpoint. Whoever
   finishes last stops the session; post every start and end in the shared notes.
 
+- **Viewer and publishing.** The viewer code is shared with the Toyosato branch (`viewer/index.html`, `fly.js`,
+  `joystick.js`; only the texts in `i18n.js` and the page title differ). To update it, take the files from that branch
+  and re-apply the title; do not fork the logic.
+  - `scripts/kai_post.sh RUN` does everything after training on the workstation: pruned PLY to scene coordinates, drop
+    the excluded room, split into parts of at most 1.0M Gaussians (about 20 MB each as SPZ at SH degree 3; Cloudflare
+    Pages allows 25 MB per file), SPZ, `scenes.json` with `urls` and `bytes`.
+  - Check the page without a display: `viewer/tools/shot.mjs` (playwright-core + chrome-headless-shell with
+    SwiftShader). `chrome-headless-shell --screenshot` alone does not work: it takes the picture before the scene loads.
+  - Publish with `scripts/pages_deploy.sh` (settings in `local.env`). Publish only after the privacy audit
+    (`colab/kai_audit.sh`) passes and the user has approved.
+
 ### Privacy exclusions at Kaigake (people and a room)
 - **People: a verified allowlist, not a classifier threshold.** At a site with few visitors, most YOLO hits (conf 0.2)
   are furniture, bags, tarps, plush toys, standees and posters, and the CLIP real-vs-drawn scores call photographic
