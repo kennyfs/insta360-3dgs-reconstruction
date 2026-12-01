@@ -189,9 +189,11 @@ def cmd_masks(a):
     flag_frames = {fnum(nm) for nm in flagged}
     o, A = box_frame(room)
     cen = corners(room).mean(0)
-    # in-box points per image (for the hull mode)
+    # in-box points per image (for the hull mode): only "core" points, at least --hull_core inside every face, so points
+    # on an adjacent room's side of a shared wall (noise near the box face) never drive a mask there
+    ins_core = inside(P, room, margin=-a.hull_core)
     pts_of = {}
-    for k, ok in zip(pid, ins):
+    for k, ok in zip(pid, ins_core):
         if ok:
             for e in r.points3D[k].track.elements:
                 pts_of.setdefault(name_of[e.image_id], []).append(k)
@@ -292,6 +294,7 @@ p = sp.add_parser("masks"); p.add_argument("scene"); p.add_argument("room"); p.a
 p.add_argument("out"); p.add_argument("--near_frames", type=int, default=12); p.add_argument("--max_dist", type=float, default=15.0)
 p.add_argument("--dilate", type=int, default=12); p.add_argument("--fps", type=float, default=24.0)
 p.add_argument("--hull_dilate", type=int, default=40)
+p.add_argument("--hull_core", type=float, default=0.4, help="hull mode uses only points at least this far inside the box")
 p = sp.add_parser("points"); p.add_argument("inp"); p.add_argument("room"); p.add_argument("outp")
 p.add_argument("--margin", type=float, default=0.05)
 p = sp.add_parser("ply"); p.add_argument("inp"); p.add_argument("room"); p.add_argument("outp")
