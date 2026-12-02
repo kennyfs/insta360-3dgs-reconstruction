@@ -7,6 +7,7 @@ Usage: ply_unnormalize.py IN.ply toyo_transform.json OUT.ply [KEEP.pt]
   KEEP.pt: optional bool tensor (len = #gaussians, same order as the PLY), e.g. keep_<frac>.pt from colab/person_vote.py.
 """
 import json
+import re
 import sys
 
 import numpy as np
@@ -34,7 +35,7 @@ if keep_path:
     keep = torch.load(keep_path).numpy().astype(bool)
     assert keep.shape == (n,), f"keep mask has {keep.shape}, PLY has {n} gaussians"
     d = d[keep]
-    hdr = hdr.replace(f"element vertex {n}\n", f"element vertex {len(d)}\n")
+    hdr = re.sub(r"element vertex \d+\n", f"element vertex {len(d)}\n", hdr)  # Spirula zero-pads the count
     print(f"kept {len(d)} of {n}")
     n = len(d)
 open(dst, "wb").write(hdr.encode() + d.astype(np.float32).tobytes())
