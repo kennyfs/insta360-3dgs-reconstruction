@@ -3,7 +3,7 @@
 # room -> SPZ -> viewer metadata -> $T/site. Usage: kai_post.sh RUN [THR] [ROOM_JSON]
 #   inputs: $XFER/kai/out_$RUN/{prune/pruned_<THR>.ply, toyo_transform.json}, $T/train_$RUN/scene.json
 #   output: $T/site/scenes/kaigake_$RUN.spz (or kaigake_${RUN}_<i>.spz parts; PARTS=K forces K), $T/site/scenes.json
-#   SCENE_NAME / META_SCENE override the display name and the scene.json used for the path waypoints.
+#   OUT_SCALE: metric correction of the output (default 0.95). SCENE_NAME / META_SCENE override the display name and the scene.json used for the path waypoints.
 set -euo pipefail
 cd "$(dirname "$0")/.." && . ./env.sh
 RUN=$1; THR=${2:-2.0}; ROOM=${3:-$T/room/room.json}
@@ -11,6 +11,13 @@ O=$XFER/kai/out_$RUN; W=$T/post_$RUN; mkdir -p "$W" "$T/site/scenes"
 python scripts/ply_unnormalize.py "$O/prune/pruned_$THR.ply" "$O/toyo_transform.json" "$W/scene.ply"
 if [ -f "$ROOM" ]; then
   python scripts/room_exclude.py ply "$W/scene.ply" "$ROOM" "$W/scene_x.ply" && mv "$W/scene_x.ply" "$W/scene.ply"
+fi
+# Metric correction about the origin (after the room/box exclusion, which uses scene coordinates): OUT_SCALE, default
+# 0.95 for Kaigake from the satellite scale bar (north-south 70 m vs 73.5 m reconstructed; east wing 57 m vs 60 m).
+S=${OUT_SCALE:-0.95}
+if [ "$S" != 1 ]; then
+  python3 -c "import json,sys; json.dump({'transform': [[1/$S,0,0,0],[0,1/$S,0,0],[0,0,1/$S,0],[0,0,0,1]]}, open(sys.argv[1],'w'))" "$W/outscale.json"
+  python scripts/ply_unnormalize.py "$W/scene.ply" "$W/outscale.json" "$W/scene_s.ply" && mv "$W/scene_s.ply" "$W/scene.ply"
 fi
 # Split into compact parts of at most ${PART_MAX:-350000} Gaussians (about 7 MB as SPZ at SH degree 3; Cloudflare Pages
 # allows 25 MB per file). The viewer loads the parts nearest to the camera first (see "parts" in scenes.json).
@@ -24,7 +31,7 @@ else
   rm -f "$W"/part_*.ply
 fi
 python scripts/make_viewer_meta.py "${META_SCENE:-$T/train_$RUN/scene.json}" "$W/meta.json" --id "kaigake_$RUN" \
-  --name "${SCENE_NAME:-しゃくなげ學校（旧鎌掛小学校）$RUN}" --url "scenes/kaigake_$RUN.spz" --view L0D --up 0,0,1 --every "${META_EVERY:-8}"
+  --name "${SCENE_NAME:-しゃくなげ學校（旧鎌掛小学校）$RUN}" --url "scenes/kaigake_$RUN.spz" --view L0D --up 0,0,1 --scale "$S" --every "${META_EVERY:-8}"
 python3 - "$W/meta.json" "$T/site/scenes.json" <<'PY'
 import json, os, sys
 m = json.load(open(sys.argv[1])); p = sys.argv[2]
