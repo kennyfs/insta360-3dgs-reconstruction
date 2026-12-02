@@ -58,6 +58,7 @@ torch.save({"step": ck["step"], "splats": {k: v[keep] for k, v in ck["splats"].i
 print("clean ckpt kept", int(keep.sum()), "of", len(keep))
 PY
   python render_path.py $D $O/ckpt_scene_clean.pt $O/flythrough.mp4 --frames_dir $O/stills
+  NAME=$NAME FRAC=$FRAC bash /content/code/colab/sog_parts.sh || echo SOG_FAILED   # viewer files (parts as SOG)
   rsync -a --exclude 'ckpt_*.pt' --exclude spirula.ply $O/ $WS:train/out_$NAME/ && echo pushed_ws
   rclone copy $O gd:work/train/out_$NAME --include "*.pt" --include "spirula.ply" -q 2>&1 | grep -v client_id; echo pushed_drive
 } > $LOG 2>&1

@@ -64,9 +64,9 @@
 <script type="module">
 import * as THREE from "three";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
-import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12021923";
-import { FlyControls } from "./fly.js?v=12021923";
-import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12021923";
+import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12021958";
+import { FlyControls } from "./fly.js?v=12021958";
+import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12021958";
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -185,7 +185,7 @@ function startPart(p) {
   p.mesh = m;
   return m.initialized.then(() => {
     if (gen !== loadGen || p.mesh !== m) { m.dispose?.(); return; }
-    scene.add(m); p.state = 2; p.n = p.n || (m.packedSplats?.numSplats ?? m.numSplats ?? 0);
+    scene.add(m); p.state = 2; p.n = p.n || m.packedSplats?.numSplats || m.extSplats?.numSplats || m.numSplats || 0;
     $("load").classList.add("hidden"); showProgress(); manageParts();
   }, (e) => { console.error("part failed", p.url, e); if (gen === loadGen) { p.state = 3; p.mesh = null; showProgress(); manageParts(); } });
 }
