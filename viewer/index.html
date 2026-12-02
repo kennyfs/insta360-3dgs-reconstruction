@@ -70,7 +70,8 @@ import { FlyControls } from "./fly.js?v=12022122";
 import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12030210";
 import { Frames, QUALITIES, saveQuality } from "./frames.js?v=12030158";
 import { Perf } from "./perf.js?v=12030210";
-const BUILD = "12030158"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
+import { loadCollider } from "./collide.js?v=12030233";
+const BUILD = "12030233"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -159,7 +160,12 @@ function goto(w) {
   const p = camera.position.clone().add(new THREE.Vector3().fromArray(w.dir));
   camera.up.set(0, 1, 0);
   camera.lookAt(p);
+  collider?.stand(camera.position);  // a jump, not a walk: it may pass through a wall
 }
+// Collision (collide.js), for scenes with voxel data: ?walk=1 walks on the floor, ?collide=1 flies but stops at walls.
+// Off by default until the owner decides, so the controls behave as before.
+const WALK = params.get("walk") === "1", COLLIDE = WALK || params.get("collide") === "1";
+let collider = null;
 function step(d) {
   if (!cur) return;
   wp = (wp + d + cur.waypoints.length) % cur.waypoints.length;
@@ -252,6 +258,11 @@ function setSky(cfg) {
 }
 async function load(i) {
   cur = metas[i]; wp = 0; loadGen++; frames.invalidate();
+  collider = null;
+  if (COLLIDE && cur.collision) {
+    const gen = loadGen;
+    loadCollider(cur).then((c) => { if (gen === loadGen) { collider = c; c?.stand(camera.position); } }, (e) => console.error("collision data failed", e));
+  }
   setSky(cur.sky);
   for (const p of parts) if (p.mesh) { scene.remove(p.mesh); p.mesh.dispose?.(); }
   const V = (a) => new THREE.Vector3().fromArray(a);
@@ -262,7 +273,7 @@ async function load(i) {
   manageParts();
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
-window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { budget: BUDGET, lod: (cur && lodFor(cur)) ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
+window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { collision: collider ? (WALK ? "walk" : "collide") : null, budget: BUDGET, lod: (cur && lodFor(cur)) ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
 
 metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
 for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
@@ -288,6 +299,7 @@ let partTick = 0;
 renderer.setAnimationLoop((now) => {
   frames.begin(now);
   const dt = clock.getDelta(); joy?.update(camera, dt); fly?.update(camera, dt);
+  collider?.apply(camera, dt, WALK);
   perf.tick();  // after the controls: a running bench owns the camera
   if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); }  // load / release parts as the camera moves
   if (frames.due(now)) perf.render(scene, camera);  // only when something changed (frames.js)
