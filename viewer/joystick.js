@@ -2,7 +2,8 @@
 // - Left half: a floating move stick. Its centre is wherever the finger goes down; the knob follows the finger
 //   (analogue: a small push walks slowly). Forward/back stay horizontal (no climbing when looking up).
 // - Bottom right: up and down buttons (world vertical), so changing height needs no turning.
-// - Right half (outside the buttons): drag to look (x = yaw about world up, y = pitch, clamped). Two fingers that go down together
+// - Right half (outside the buttons): drag the view (the scene follows the finger: swipe left turns right, swipe up
+//   looks down; x = yaw about world up, y = pitch, clamped). Two fingers that go down together
 //   (within PINCH_MS): pinch to move forward/back along the view.
 // Pointer events, so the pad, the up/down buttons and a look drag all work at the same time. The page itself must
 // not zoom: index.html sets the viewport (user-scalable=no) and touch-action:none, and blocks Safari's gestures.
@@ -130,7 +131,8 @@ export class Joysticks {
       e.preventDefault();
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       p.x = e.clientX; p.y = e.clientY;
-      if (p.role === "look") { this.yaw -= dx * LOOK_DEG_PER_PX; this.pitch -= dy * LOOK_DEG_PER_PX; return; }
+      // drag the view: the scene follows the finger (swipe left turns right, swipe up looks down)
+      if (p.role === "look") { this.yaw += dx * LOOK_DEG_PER_PX; this.pitch += dy * LOOK_DEG_PER_PX; return; }
       if (p.role === "stick") {
         let sx = p.x - p.x0, sy = p.y - p.y0;
         const d = Math.hypot(sx, sy);
