@@ -3,7 +3,8 @@
 # -> clean checkpoint -> holdout eval -> fly-through -> push to the workstation (xfer train/out_NAME). Log: /content/sc_NAME.log
 # Env: NAME; DATA_TAR (Drive path of NAME_data.tar: scene.json, points.npy, images/, masks_train/, masks_vote/);
 #   STEPS (15000), CAP (2500000), FRAC (vote share, 0.5), SP_EXTRA (extra spirula flags),
-#   SKY=1 -> --background-mode skybox (exterior scenes only; the viewer must then draw sky.webp).
+#   SKY=1 -> --background-mode skybox (exterior scenes only; the viewer must then draw sky.webp);
+#   MASK_DIR (masks_train), MASK_MODE (ignore): e.g. masks_seg + segment_and_ignore from colab/sky_masks.py.
 # Same post steps and output layout as m1_chain.sh (ckpt_scene_clean.pt, vote/, stills/, flythrough.mp4).
 # Resumable: checkpoints every SAVE (500) steps, synced to Drive work/train/out_NAME/sp_run every 5 min (sync_run.sh);
 # relaunching on a fresh VM copies that run back and passes --resume (Colab may reclaim a VM mid-training).
@@ -21,7 +22,7 @@ B=/content/spirula/src/build_vulkan/spirula
   mkdir -p $D $O
   [ -f $D/scene.json ] || { t=$(date +%s); rclone copy "gd:${DATA_TAR:?}" /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id
     tar xf /content/$(basename $DATA_TAR) -C $D && rm /content/$(basename $DATA_TAR); echo "data $(( $(date +%s)-t ))s"; }
-  cd /content/code && python scripts/to_nerfstudio.py $D $D --mask_prefix masks_train/
+  cd /content/code && python scripts/to_nerfstudio.py $D $D --mask_prefix ${MASK_DIR:-masks_train}/
   # skybox: transparency suppression must be off, or the random per-step background replaces the sky everywhere except
   # on mask segments (none with --mask-mode ignore) and the sky never trains (x1nd: a flat 128-gray background.webp)
   SKYF="--background-transparency-suppression random"
@@ -41,7 +42,7 @@ B=/content/spirula/src/build_vulkan/spirula
     sleep 180; pgrep -f -- "--data $D --data-format" >/dev/null && { echo "spirula still running 3 min after Training complete: stopping it"
       pkill -f -- "--data $D --data-format"; } ) &   # this run only: several runs may share the VM
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
-     --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
+     --num-iterations $STEPS --cap-max $CAP --mask-mode ${MASK_MODE:-ignore} --scene-center none \
      --disable-viewer 1 --keep-viewer-alive 0 $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
      | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed/'
   echo "TRAIN_RC=${PIPESTATUS[0]} train $(( $(date +%s)-t ))s"
