@@ -27,7 +27,8 @@ B=/content/spirula/src/build_vulkan/spirula
   if [ ! -d $D/outputs/run ] && rclone lsf gd:work/train/out_$NAME/sp_run/ -q 2>/dev/null | grep -q .; then
     mkdir -p $D/outputs/run && rclone copy gd:work/train/out_$NAME/sp_run $D/outputs/run -q 2>&1 | grep -v client_id; echo "restored run from Drive"
   fi
-  ls -d $D/outputs/run/step-* >/dev/null 2>&1 && RES="--resume $D/outputs/run" && echo "RESUME $(ls -d $D/outputs/run/step-* | tail -1)"
+  # a resumable checkpoint is run.tar (save-only-latest) or step-*.ckpt folders
+  { [ -f $D/outputs/run/run.tar ] || ls -d $D/outputs/run/step-* >/dev/null 2>&1; } && RES="--resume $D/outputs/run" && echo "RESUME from $D/outputs/run"
   NAME=$NAME nohup bash /content/code/colab/sync_run.sh > /content/sync_$NAME.log 2>&1 &
   t=$(date +%s)
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
