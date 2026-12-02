@@ -29,6 +29,8 @@ ap.add_argument("--drop", default="unseen", help="carve rules applied to the sta
 ap.add_argument("--scale", type=int, default=1, help="train at 1/scale resolution")
 ap.add_argument("--lr_means", type=float, default=4e-4, help="metres; decays x0.01 over the run")
 ap.add_argument("--lam_sky", type=float, default=0.1)
+ap.add_argument("--sat", type=float, default=0.96, help="interior views: ignore pixels brighter than this in all channels "
+                "(blown-out windows say nothing about what is outside; the exterior part shows it); 0 = off")
 ap.add_argument("--prune", type=float, default=0.005)
 ap.add_argument("--prune_every", type=int, default=3000)
 ap.add_argument("--eval_every", type=int, default=10000)
@@ -137,13 +139,16 @@ def render(W, Kp, w, h, bg=None, scale=1, sel=None):
 BAND = 16  # masks_seg leaves a 12 px "keep" band of real sky along roof lines (sky_masks --erode 12): no evidence either way
 
 
-def split_mask(m):
+def split_mask(m, gt=None, interior=False):
     """keep (photometric loss), sky (alpha -> 0), from a masks_seg / masks_train image tensor (uint8, H x W)."""
     sky = (m > 127) & (m <= 250)
     keep = m > 250 if sky.any() else m > 127
     if sky.any():
         near = F.max_pool2d(sky[None, None].float(), 2 * BAND + 1, 1, BAND)[0, 0] > 0
         keep = keep & ~near
+    if interior and a.sat > 0 and gt is not None:
+        blown = F.max_pool2d((gt.min(-1).values > a.sat)[None, None].float(), 11, 1, 5)[0, 0] > 0
+        keep = keep & ~blown
     return keep, sky
 
 
@@ -154,7 +159,7 @@ def evaluate(tag, alone=False):
         hs = [e for e in hold if e[0] == k][::4]; ps, pc, sa = [], [], []
         for _, ip, mp, W, Kp, w, h in hs:
             gt = T(np.asarray(Image.open(ip).convert("RGB"), np.float32) / 255)
-            valid, sky = split_mask(torch.tensor(np.asarray(Image.open(mp).convert("L")), device=dev))
+            valid, sky = split_mask(torch.tensor(np.asarray(Image.open(mp).convert("L")), device=dev), gt, not P[k].get("exterior"))
             with torch.no_grad():
                 pr, al = render(W, Kp, w, h, sel=(PID == k) if alone else None); pr = pr.clamp(0, 1)
             ps.append(float(-10 * torch.log10(((pr - gt) ** 2)[valid].mean())))
@@ -195,7 +200,7 @@ for step in range(1, a.steps + 1):
     j, im, m = next(dl)
     k, ip, mp, W, Kp, w, h = train[j]
     gt = im.to(dev, non_blocking=True).float() / 255; m = m.to(dev)
-    keep, skym = split_mask(m)
+    keep, skym = split_mask(m, gt, not P[k].get("exterior"))
     bg = torch.rand(3, device=dev)
     pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale)
     if k > 0:

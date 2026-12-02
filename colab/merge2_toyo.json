@@ -126,7 +126,8 @@
      1.0
     ]
    ],
-   "mask_dir": "masks_seg"
+   "mask_dir": "masks_seg",
+   "exterior": true
   },
   {
    "name": "m0c08",

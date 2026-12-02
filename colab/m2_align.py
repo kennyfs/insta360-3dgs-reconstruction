@@ -17,6 +17,7 @@ from gs_xform import read_ply, transform_gaussians, transform_w2c  # noqa: E402
 
 ap = argparse.ArgumentParser(); ap.add_argument("config"); ap.add_argument("out")
 ap.add_argument("--stride", type=int, default=20); ap.add_argument("--res", type=int, default=360)
+ap.add_argument("--near", type=float, default=1.5, help="use a view for pair (j, k) only if a j camera is this close (m)")
 a = ap.parse_args()
 cfg = json.load(open(a.config)); P = cfg["parts"]; K = len(P); dev = "cuda"
 t = lambda x: torch.tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
@@ -33,6 +34,15 @@ def depth(g, W, Km, n):
     return img[0, ..., 3], al[0, ..., 0]
 
 
+# camera centres per part (merged frame): only views taken near another part's cameras show what both parts saw.
+# (Every part is opaque everywhere through its large background Gaussians, so "both opaque" alone selects nothing.)
+from scipy.spatial import cKDTree
+cams = []
+for p in P:
+    C = []
+    for f in json.load(open(os.path.join(p["data"], "scene.json")))["frames"]:
+        W = transform_w2c(f["w2c"], p["sim3"]); C.append(-W[:3, :3].T @ W[:3, 3])
+    cams.append(cKDTree(np.array(C)))
 samples = {}
 for k, p in enumerate(P):
     fr = [f for f in json.load(open(os.path.join(p["data"], "scene.json")))["frames"] if not f.get("holdout")]
@@ -57,8 +67,9 @@ for k, p in enumerate(P):
             dn = (dw * nrm).sum(-1)
             # smooth surfaces only: neighbouring points closer than 10 % of the depth, not seen at a grazing angle
             smooth = (du.norm(dim=-1) < 0.1 * Dk) & (dv.norm(dim=-1) < 0.1 * Dk) & (dn.abs() > 0.3)
+            ck = -W[:3, :3].T @ W[:3, 3]
             for j in range(K):
-                if j == k: continue
+                if j == k or cams[j].query(ck)[0] > a.near: continue
                 Dj, Aj = depth(G[j], W, Km, a.res)
                 sel = ok & smooth & (Aj > 0.95) & ((Dj - Dk).abs() < 0.3)
                 if sel.sum() < 50: continue
