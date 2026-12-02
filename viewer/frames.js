@@ -23,7 +23,8 @@ const HITCH_WINDOW = 5;
 const HEAVY_LOSS = 0.25;   // share of the moving time lost to late frames above which a lower frame-rate cap is the better picture
 const PRESETS = {
   // fps: cap while moving (0 = the display's refresh rate). min..move: range of the pixel ratio while moving; it starts at `start` and adapts.
-  // still: pixel ratio of the frame that stays. side: cap of the canvas' short side in pixels.
+  // still: pixel ratio of the frame that stays (one frame per stop, so the battery saver keeps it as sharp as standard:
+  // at 1.5 the owner found it blurrier than standard). side: cap of the canvas' short side in pixels.
   // lod: Spark's LoD splat target in millions (null = Spark's default for the device). shrink: at the lowest ratio the
   // target may be lowered as well. sortMs: shortest time between sorts. lodMs: shortest time between LoD passes
   // while moving.
@@ -36,7 +37,7 @@ const PRESETS = {
   // low LoD targets. They only matter where LoD is on: the page turns it off for small scenes on touch devices
   // (index.html, LOD_FREE_SPLATS), where all splats are drawn for less power than these targets cost.
   touch: {
-    perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1.5, side: 1080, lod: 0.25, shrink: true, sortMs: 200, lodMs: 1000 },
+    perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 2, side: 1080, lod: 0.25, shrink: true, sortMs: 200, lodMs: 1000 },
     default: { fps: 0, min: 0.75, start: 1, move: 1.5, still: 2, side: 1080, lod: 0.4, shrink: true, sortMs: 150, lodMs: 700 },
     high:    { fps: 0, min: 1, start: 1.5, move: 2, still: 3, side: 1440, lod: null, shrink: false, sortMs: 100, lodMs: 500 },
   },
