@@ -27,6 +27,8 @@ LOG=/content/kai_chain_$RUN.log
 {
   t0=$(date +%s); el() { echo "[$1 $(( $(date +%s) - t0 ))s]"; }
   bash /content/kai_code/colab/setup_vm.sh
+  # status file pushed to the workstation every 2 min ($WS:kai/status_$RUN.txt): monitoring without a live exec connection
+  nohup bash /content/kai_code/colab/kai_status.sh $RUN 120 > /dev/null 2>&1 &
   mkdir -p $D
   for g in L0 L1; do
     [ -d $D/images/${g}C ] && continue
@@ -57,15 +59,31 @@ LOG=/content/kai_chain_$RUN.log
     mkdir -p /etc/vulkan/icd.d
     echo '{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib64-nvidia/libEGL_nvidia.so.0","api_version":"1.4.312"}}' > /etc/vulkan/icd.d/nvidia_icd.json
     export LD_LIBRARY_PATH=/usr/lib64-nvidia:${LD_LIBRARY_PATH:-} XDG_RUNTIME_DIR=/tmp
-    [ -x $B ] || bash /content/kai_code/colab/spirula_build.sh || { echo SPIRULA_BUILD_FAILED; exit 1; }
+    if [ ! -x $B ]; then  # reuse a cached build from Drive (the build takes ~20 min), else build and cache it
+      rclone copy gk:work/kai/spirula_build.tar /content/ -q 2>&1 | grep -v client_id
+      if [ -s /content/spirula_build.tar ]; then
+        apt-get -qq update >/dev/null; apt-get -qq install -y libvulkan1 >/dev/null 2>&1
+        mkdir -p /content/spirula/src && tar xf /content/spirula_build.tar -C /content/spirula/src && rm /content/spirula_build.tar; echo "spirula from Drive cache"
+      fi
+      [ -x $B ] && $B --help >/dev/null 2>&1 || { bash /content/kai_code/colab/spirula_build.sh || { echo SPIRULA_BUILD_FAILED; exit 1; }
+        (cd /content/spirula/src && tar cf /content/spirula_build.tar --exclude='*.o' --exclude='CMakeFiles' --exclude='*.a' build_vulkan/spirula $(cd /content/spirula/src && find build_vulkan -maxdepth 1 -name '*.so*') 2>/dev/null && rclone copy /content/spirula_build.tar gk:work/kai/ -q 2>&1 | grep -v client_id; rm -f /content/spirula_build.tar) & }
+    fi
     tail -1 /content/spirula/build.log 2>/dev/null; el build
     cd /content/kai_code && python scripts/to_nerfstudio.py $D $D --mask_prefix masks_train/
     mkdir -p $O/ckpts
+    # resumable: checkpoints every ${SP_SAVE:-500} steps, synced to Drive every 5 min; a restart resumes from Drive
+    RES=""
+    if [ ! -d $D/outputs/run ] && rclone lsf gk:work/kai/out_$RUN/sp_run/ 2>/dev/null | grep -q .; then
+      mkdir -p $D/outputs/run && rclone copy gk:work/kai/out_$RUN/sp_run $D/outputs/run -q --transfers 8 2>&1 | grep -v client_id
+    fi
+    [ -n "$(find $D/outputs/run -maxdepth 1 -name 'step-*' 2>/dev/null | head -1)" ] && RES="--resume $D/outputs/run" && echo "resuming: $(ls $D/outputs/run | tr '\n' ' ')"
+    ( while sleep 300; do [ -d $D/outputs/run ] && rclone sync $D/outputs/run gk:work/kai/out_$RUN/sp_run -q --transfers 8 2>&1 | grep -v client_id; done ) & SYNC=$!
+    nohup bash /content/kai_code/colab/kai_midcheck_ply.sh $RUN > /content/kai_midcheck.log 2>&1 &  # holdout subset per checkpoint
     $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
        --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
-       --background-transparency-suppression random ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+       --background-transparency-suppression random --steps-per-save ${SP_SAVE:-500} $RES ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
        | awk 'NR%20==1 || /rror|nan|NaN|aved|xport|one|ailed|emory/ {print; fflush()}' > /content/kai_train_$RUN.log
-    echo "TRAIN_RC=${PIPESTATUS[0]}"; tail -3 /content/kai_train_$RUN.log; el train
+    echo "TRAIN_RC=${PIPESTATUS[0]}"; kill $SYNC 2>/dev/null; tail -3 /content/kai_train_$RUN.log; el train
     PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1)
     cp $PLY $O/spirula.ply; cp $D/outputs/run/*.json $O/ 2>/dev/null
     cd /content/kai_code/colab
