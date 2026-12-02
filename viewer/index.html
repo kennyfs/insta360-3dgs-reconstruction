@@ -64,9 +64,9 @@
 <script type="module">
 import * as THREE from "three";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
-import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12021958";
-import { FlyControls } from "./fly.js?v=12021958";
-import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12021958";
+import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12022002";
+import { FlyControls } from "./fly.js?v=12022002";
+import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12022002";
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -82,7 +82,7 @@ let lang = pickLang(), L = STR[lang];
 let statFn = null; // re-renders the status line after a language change
 $("loadtxt").textContent = L.loading; document.documentElement.lang = lang; document.title = L.title;
 let speed = 1.5; // m/s
-// touch devices (or ?joy=1): direction pad bottom left, up/down buttons bottom right, drag the empty area to look,
+// touch devices (or ?joy=1): floating move stick on the left half, up/down buttons bottom right, drag to look on the right half,
 // pinch to move forward/back (joystick.js). Desktop: Minecraft-style flight (fly.js).
 const touch = shouldShowJoysticks();
 const joy = touch ? new Joysticks({ canvas: renderer.domElement, getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;

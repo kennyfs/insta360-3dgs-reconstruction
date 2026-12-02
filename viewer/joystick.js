@@ -1,34 +1,46 @@
 // Touch controls for phones and tablets.
-// - Bottom left: a direction pad (forward / back / left / right, diagonals too). The finger may slide across it:
-//   the direction follows the finger while it stays down. Forward/back stay horizontal (no climbing when looking up).
+// - Left half: a floating move stick. Its centre is wherever the finger goes down; the knob follows the finger
+//   (analogue: a small push walks slowly). Forward/back stay horizontal (no climbing when looking up).
 // - Bottom right: up and down buttons (world vertical), so changing height needs no turning.
-// - Anywhere else: drag to look (x = yaw about world up, y = pitch, clamped). Two fingers that go down together
-//   (within PINCH_MS) on the empty area: pinch to move forward/back along the view.
+// - Right half (outside the buttons): drag to look (x = yaw about world up, y = pitch, clamped). Two fingers that go down together
+//   (within PINCH_MS): pinch to move forward/back along the view.
 // Pointer events, so the pad, the up/down buttons and a look drag all work at the same time. The page itself must
 // not zoom: index.html sets the viewport (user-scalable=no) and touch-action:none, and blocks Safari's gestures.
 import * as THREE from "three";
 
 const CSS = `
-.tpad, .tud { position:fixed; z-index:10; touch-action:none; user-select:none; -webkit-user-select:none; }
-.tpad { left:calc(18px + env(safe-area-inset-left)); bottom:calc(18px + env(safe-area-inset-bottom)); width:156px; height:156px; }
-.tpad b, .tud b { position:absolute; width:52px; height:52px; border-radius:14px; background:rgba(22,20,18,.42);
+.tud { position:fixed; z-index:10; touch-action:none; user-select:none; -webkit-user-select:none; }
+.tud b { position:absolute; width:52px; height:52px; border-radius:14px; background:rgba(22,20,18,.42);
   border:1px solid rgba(255,255,255,.28); color:rgba(244,241,234,.85); font:22px/52px system-ui,sans-serif; text-align:center;
   pointer-events:none; transition:background .08s; }
-.tpad b.on, .tud b.on { background:rgba(244,241,234,.5); color:#161412; }
-.tpad .f { left:52px; top:0; } .tpad .k { left:52px; bottom:0; } .tpad .l { left:0; top:52px; } .tpad .r { right:0; top:52px; }
+.tud b.on { background:rgba(244,241,234,.5); color:#161412; }
+.fstick { position:fixed; width:120px; height:120px; margin:-60px 0 0 -60px; border-radius:50%; display:none;
+  background:rgba(22,20,18,.3); border:1px solid rgba(255,255,255,.25); pointer-events:none; z-index:10; }
+.fstick i { position:absolute; left:50%; top:50%; width:52px; height:52px; margin:-26px 0 0 -26px; border-radius:50%;
+  background:rgba(244,241,234,.55); border:1px solid rgba(255,255,255,.5); }
 .tud { right:calc(18px + env(safe-area-inset-right)); bottom:calc(18px + env(safe-area-inset-bottom)); width:60px; height:124px; }
 .tud .u { left:4px; top:0; } .tud .d { left:4px; bottom:0; }
 .tcap { position:absolute; left:0; right:0; top:-20px; text-align:center; font:12px system-ui,sans-serif;
   color:rgba(244,241,234,.75); pointer-events:none; white-space:nowrap; }
 .tud .tcap { left:-30px; right:-30px; }
-.lookhint { position:fixed; left:50%; bottom:calc(30px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+.lookhint { position:fixed; bottom:calc(30px + env(safe-area-inset-bottom)); max-width:45vw;
   font:13px system-ui,sans-serif; color:rgba(244,241,234,.8); background:rgba(22,20,18,.45); padding:6px 12px;
   border-radius:14px; pointer-events:none; z-index:10; transition:opacity .8s; white-space:nowrap; }
+.lookhint.l { left:calc(16px + env(safe-area-inset-left)); } .lookhint.r { right:calc(96px + env(safe-area-inset-right)); }
 .lookhint.gone { opacity:0; }
 `;
-const PINCH_MS = 250;   // two touches on the empty area starting this close together are a pinch
+const PINCH_MS = 250;   // two touches starting this close together are a pinch
+const R = 50;           // stick knob travel radius, px
 const LOOK_DEG_PER_PX = 0.22;
 const PINCH_M_PER_PX = 0.012;
+
+// Dead zone + quadratic response: small deflections give fine control.
+function shape(v) {
+  const a = Math.abs(v);
+  if (a < 0.1) return 0;
+  const t = (a - 0.1) / 0.9;
+  return Math.sign(v) * t * t;
+}
 
 export function shouldShowJoysticks() {
   const q = new URLSearchParams(location.search).get("joy");
@@ -42,67 +54,38 @@ export class Joysticks {
     const style = document.createElement("style");
     style.textContent = CSS;
     document.head.appendChild(style);
-    this.pad = document.createElement("div");
-    this.pad.className = "tpad";
-    this.pad.innerHTML = '<span class="tcap"></span><b class="f">▲</b><b class="l">◀</b><b class="r">▶</b><b class="k">▼</b>';
+    this.stickEl = document.createElement("div");
+    this.stickEl.className = "fstick";
+    this.stickEl.innerHTML = "<i></i>";
+    this.knob = this.stickEl.querySelector("i");
     this.ud = document.createElement("div");
     this.ud.className = "tud";
     this.ud.innerHTML = '<span class="tcap">⇅</span><b class="u">⤒</b><b class="d">⤓</b>';
-    this.hint = document.createElement("div");
-    this.hint.className = "lookhint";
-    document.body.append(this.pad, this.ud, this.hint);
+    this.hints = [document.createElement("div"), document.createElement("div")];
+    this.hints[0].className = "lookhint l"; this.hints[1].className = "lookhint r";
+    document.body.append(this.stickEl, this.ud, ...this.hints);
     this.setLabels(...labels);
     this.getSpeed = getSpeed ?? (() => 1.5);
     this.move = { x: 0, y: 0, z: 0 };   // right, forward, up in [-1, 1]
-    this.padPtr = null; this.udPtrs = new Map();
-    this.look = new Map();               // pointerId -> { x, y, t, pinch }
+    this.udPtrs = new Map();
+    this.look = new Map();               // pointerId -> { x, y, x0, y0, t, role: "stick" | "look" | "pinch" }
     this.yaw = 0; this.pitch = 0; this.forward = 0;
     this.pinchDist = null;
     this._e = new THREE.Euler(0, 0, 0, "YXZ");
     this._f = new THREE.Vector3();
     this._r = new THREE.Vector3();
     this._up = new THREE.Vector3(0, 1, 0);
-    this._bindPad(); this._bindUd(); this._bindLook(canvas);
+    this._bindUd(); this._bindCanvas(canvas);
   }
 
   setLabels(move, look) {
-    this.pad.querySelector(".tcap").textContent = move;
-    this.hint.textContent = `☝ ${look}`;
+    this.hints[0].textContent = `◀ ${move}`;
+    this.hints[1].textContent = `${look} ▶`;
   }
 
-  get active() { return this.padPtr !== null || this.udPtrs.size > 0 || this.look.size > 0; }
+  get active() { return this.udPtrs.size > 0 || this.look.size > 0; }
 
-  _gone() { this.hint.classList.add("gone"); }
-
-  _bindPad() {
-    const el = this.pad, b = Object.fromEntries([...el.querySelectorAll("b")].map((x) => [x.className, x]));
-    const set = (e) => {
-      const r = el.getBoundingClientRect();
-      const dx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2), dy = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
-      // a direction from the finger's angle (8 sectors), nothing in the small centre
-      let x = 0, y = 0;
-      if (Math.hypot(dx, dy) > 0.22) {
-        const a = Math.atan2(-dy, dx), s = Math.round(a / (Math.PI / 4));
-        x = Math.round(Math.cos(s * Math.PI / 4)); y = Math.round(Math.sin(s * Math.PI / 4));
-      }
-      this.move.x = x; this.move.y = y;
-      b.f.classList.toggle("on", y > 0); b.k.classList.toggle("on", y < 0);
-      b.r.classList.toggle("on", x > 0); b.l.classList.toggle("on", x < 0);
-    };
-    const end = (e) => {
-      if (e.pointerId !== this.padPtr) return;
-      this.padPtr = null; this.move.x = this.move.y = 0;
-      for (const x of Object.values(b)) x.classList.remove("on");
-    };
-    el.addEventListener("pointerdown", (e) => {
-      e.preventDefault(); e.stopPropagation(); this._gone();
-      if (this.padPtr !== null) return;
-      this.padPtr = e.pointerId; try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      set(e);
-    });
-    el.addEventListener("pointermove", (e) => { if (e.pointerId === this.padPtr) { e.preventDefault(); set(e); } });
-    for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(t, end);
-  }
+  _gone() { for (const h of this.hints) h.classList.add("gone"); }
 
   _bindUd() {
     const el = this.ud, bu = el.querySelector(".u"), bd = el.querySelector(".d");
@@ -123,15 +106,23 @@ export class Joysticks {
     for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(t, end);
   }
 
-  _bindLook(el) {
+  _bindCanvas(el) {
     el.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       e.preventDefault(); this._gone();
       try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-      const now = performance.now(), p = { x: e.clientX, y: e.clientY, t: now, pinch: false };
-      const other = [...this.look.values()].find((q) => !q.pinch && now - q.t < PINCH_MS);
-      if (other && this.look.size === 1) { other.pinch = p.pinch = true; this.pinchDist = null; }
+      const now = performance.now();
+      const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: now, role: e.clientX < innerWidth / 2 ? "stick" : "look" };
+      const other = [...this.look.values()].find((q) => q.role !== "pinch" && now - q.t < PINCH_MS);
+      if (other && this.look.size === 1) {          // a second finger right after the first: both pinch
+        if (other.role === "stick") this._stickOff();
+        other.role = p.role = "pinch"; this.pinchDist = null;
+      } else if (p.role === "stick" && [...this.look.values()].some((q) => q.role === "stick")) p.role = "look"; // one stick
       this.look.set(e.pointerId, p);
+      if (p.role === "stick") {
+        this.stickEl.style.left = `${p.x0}px`; this.stickEl.style.top = `${p.y0}px`;
+        this.knob.style.transform = ""; this.stickEl.style.display = "block";
+      }
     });
     el.addEventListener("pointermove", (e) => {
       const p = this.look.get(e.pointerId);
@@ -139,8 +130,16 @@ export class Joysticks {
       e.preventDefault();
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       p.x = e.clientX; p.y = e.clientY;
-      if (!p.pinch) { this.yaw -= dx * LOOK_DEG_PER_PX; this.pitch -= dy * LOOK_DEG_PER_PX; return; }
-      const q = [...this.look.values()].filter((v) => v.pinch);
+      if (p.role === "look") { this.yaw -= dx * LOOK_DEG_PER_PX; this.pitch -= dy * LOOK_DEG_PER_PX; return; }
+      if (p.role === "stick") {
+        let sx = p.x - p.x0, sy = p.y - p.y0;
+        const d = Math.hypot(sx, sy);
+        if (d > R) { sx *= R / d; sy *= R / d; }
+        this.knob.style.transform = `translate(${sx}px, ${sy}px)`;
+        this.move.x = sx / R; this.move.y = -sy / R;
+        return;
+      }
+      const q = [...this.look.values()].filter((v) => v.role === "pinch");
       if (q.length === 2) {
         const dist = Math.hypot(q[0].x - q[1].x, q[0].y - q[1].y);
         if (this.pinchDist !== null) this.forward += (dist - this.pinchDist) * PINCH_M_PER_PX;
@@ -151,9 +150,15 @@ export class Joysticks {
       const p = this.look.get(e.pointerId);
       if (!p) return;
       this.look.delete(e.pointerId);
-      if (p.pinch) { this.pinchDist = null; for (const q of this.look.values()) q.pinch = false; } // the other finger looks on
+      if (p.role === "stick") this._stickOff();
+      if (p.role === "pinch") { this.pinchDist = null; for (const q of this.look.values()) if (q.role === "pinch") q.role = "look"; }
     };
     for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) el.addEventListener(t, end);
+  }
+
+  _stickOff() {
+    this.move.x = this.move.y = 0;
+    this.stickEl.style.display = "none";
   }
 
   // Call once per frame; dt in seconds. World up is +Y (the splat mesh is levelled).
@@ -168,14 +173,13 @@ export class Joysticks {
       this.yaw = this.pitch = 0;
     }
     camera.getWorldDirection(this._f);
-    const { x, y, z } = this.move;
+    const x = shape(this.move.x), y = shape(this.move.y), z = this.move.z;
     if (x || y || z) {
       const v = this.getSpeed() * dt, h = this._r.copy(this._f).setY(0);
       if (h.lengthSq() < 1e-8) h.set(0, 0, -1).applyQuaternion(camera.quaternion).setY(0);
       h.normalize();                                            // horizontal forward
       const right = new THREE.Vector3().crossVectors(h, this._up);
-      const n = x && y ? Math.SQRT1_2 : 1;                      // diagonals at the same speed
-      camera.position.addScaledVector(h, y * n * v).addScaledVector(right, x * n * v).addScaledVector(this._up, z * v);
+      camera.position.addScaledVector(h, y * v).addScaledVector(right, x * v).addScaledVector(this._up, z * v);
     }
     if (this.forward) {
       camera.position.addScaledVector(this._f, this.forward * this.getSpeed() / 1.5);
