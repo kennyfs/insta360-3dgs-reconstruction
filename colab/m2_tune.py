@@ -27,7 +27,10 @@ ap.add_argument("config"); ap.add_argument("stats"); ap.add_argument("out")
 ap.add_argument("--steps", type=int, default=30000)
 ap.add_argument("--drop", default="unseen", help="carve rules applied to the start (comma list; '' keeps everything)")
 ap.add_argument("--scale", type=int, default=1, help="train at 1/scale resolution")
-ap.add_argument("--lr_means", type=float, default=4e-4, help="metres; decays x0.01 over the run")
+ap.add_argument("--lr_means", type=float, default=2e-5, help="metres; decays x0.01 over the run")
+ap.add_argument("--lr_geo", type=float, default=0.2, help="scale and rotation rates, x 3DGS defaults")
+ap.add_argument("--lr_col", type=float, default=0.4, help="colour rates, x 3DGS defaults")
+ap.add_argument("--lr_opac", type=float, default=5e-2)
 ap.add_argument("--lam_sky", type=float, default=0.1)
 ap.add_argument("--sat", type=float, default=0.96, help="interior views: ignore pixels brighter than this in all channels "
                 "(blown-out windows say nothing about what is outside; the exterior part shows it); 0 = off")
@@ -91,7 +94,10 @@ params = torch.nn.ParameterDict({
     "sh0": T(A[:, 3:6])[:, None], "shN": T(A[:, 6:51]).reshape(-1, 3, 15).transpose(1, 2).contiguous()})
 del A
 PID = torch.tensor(pid0, device=dev); ZONE = torch.tensor(zone0, device=dev)
-LR = {"means": a.lr_means, "scales": 5e-3, "quats": 1e-3, "opac": 5e-2, "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
+# Fine-tuning rates: geometry and colour move little (the parts are already sharp; larger rates blurred them by 2 dB in
+# 5000 steps), opacity moves fast so floaters and the clutter in other parts' space can fade.
+LR = {"means": a.lr_means, "scales": a.lr_geo * 5e-3, "quats": a.lr_geo * 1e-3, "opac": a.lr_opac,
+      "sh0": a.lr_col * 2.5e-3, "shN": a.lr_col * 2.5e-3 / 20}
 make_opt = lambda: {n: torch.optim.Adam([params[n]], lr=LR[n], eps=1e-15) for n in params}
 opt = make_opt()
 
