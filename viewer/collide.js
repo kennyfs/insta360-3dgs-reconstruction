@@ -11,7 +11,7 @@
 // the entrance, 2.0 m none; --voxel-carve filled the upper floor, which a 1.6 m capsule cannot reach up the spiral
 // stair. "flip": true would read a grid mirrored as (-x, -y, z), as PlayCanvas' frame is.
 import * as THREE from "three";
-import { loadVoxelCollision } from "./voxel.js?v=12030233";
+import { loadVoxelCollision } from "./voxel.js?v=12030239";
 
 const RADIUS = 0.2;          // the camera's collision sphere in metres (SuperSplat's fly camera uses the same)
 const TELEPORT_M = 3;        // a jump this long in one tick is a jump to a waypoint or a new start: no sweep
@@ -19,9 +19,11 @@ const MAX_STEPS = 24;        // sweep steps per tick, each at most half a radius
 const FLOOR_REACH_M = 10;    // walk mode looks this far down for a floor; with none, it holds the height instead of falling
 const EYE_DEFAULT_M = 1.5;   // eye height above the floor in walk mode when the start pose gives none
 const EYE_RANGE_M = [0.8, 2.2];   // a start pose whose eye height is outside this range is not a person's
-const FALL_MS2 = 9.8;
-const RISE_TAU_S = 0.12;     // time constant for stepping up onto a stair: quick, but not a jump cut
-const FOOTPRINT = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [0.25 * Math.cos(i * Math.PI / 4), 0.25 * Math.sin(i * Math.PI / 4)])];
+const FLOOR_TAU_S = 0.25;    // time constant of the floor height the camera follows in walk mode
+const FLOOR_DEADBAND_M = 0.08; // floor height changes smaller than this are not followed
+const FOOTPRINT_M = 0.25;   // radius of the floor rays' pattern (one ray in the centre and two rings of eight)
+const FOOTPRINT = [[0, 0], ...[0.5, 1].flatMap((f) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [f * FOOTPRINT_M * Math.cos((i + f) * Math.PI / 4), f * FOOTPRINT_M * Math.sin((i + f) * Math.PI / 4)]))];
+const FLOOR_PERSIST_M = 0.2; // a new floor height is followed once it has held over this much walking
 const STEP_M = 0.5;          // the highest floor change walk mode follows (a genkan step on m0c08 needs more than 0.4)
 
 export async function loadCollider(meta) {
@@ -33,7 +35,7 @@ export async function loadCollider(meta) {
 export class Collider {
   constructor(vox, { flip }) {
     this.vox = vox; this.s = flip ? -1 : 1;
-    this.from = new THREE.Vector3(); this.has = false; this.vy = 0; this.eye = EYE_DEFAULT_M; this.floorY = null;
+    this.from = new THREE.Vector3(); this.has = false; this.eye = EYE_DEFAULT_M; this.floorY = null; this.floorS = null; this.floorT = null; this.devM = 0; this.devSide = 0;
     this.out = { x: 0, y: 0, z: 0 }; this.hs = new Array(FOOTPRINT.length); this.d = new THREE.Vector3(); this.p = new THREE.Vector3();
   }
 
@@ -67,8 +69,8 @@ export class Collider {
     const h = this._floor(pos);
     if (h !== null && h >= EYE_RANGE_M[0] && h <= EYE_RANGE_M[1]) this.eye = h;
     // A pose over a hole in the floor data finds a floor far below or none: assume it is at eye height instead.
-    this.floorY = pos.y - (h !== null && h <= EYE_RANGE_M[1] ? h : this.eye);
-    this.from.copy(pos); this.has = true; this.vy = 0;
+    this.floorY = pos.y - (h !== null && h <= EYE_RANGE_M[1] ? h : this.eye); this.floorS = this.floorT = this.floorY; this.devM = 0; this.devSide = 0;
+    this.from.copy(pos); this.has = true;
   }
 
   // Call once per tick after the controls moved the camera. Returns true when it changed the camera's position.
@@ -84,8 +86,8 @@ export class Collider {
     d.divideScalar(n);
     for (let i = 0; i < n; i++) { pos.add(d); this._push(pos); }
     if (walk) {
-      // Hold the eye at `eye` above the floor: rise quickly onto a step, fall under gravity off an edge. Over a hole in
-      // the data (no floor within reach) the height is held, so the camera cannot drop out of the scene.
+      // Hold the eye at `eye` above the floor. Over a hole in the data (no floor within reach) the height is held, so
+      // the camera cannot drop out of the scene.
       let h = this._floor(pos);
       // Without this, pushing against a shoe cupboard or a window sill would climb it, since its top is a floor
       // within reach. Measured on m0c08 before the check: walking into the walls at the entrance rose by 0.5-0.9 m.
@@ -97,9 +99,28 @@ export class Collider {
       // Walk on at the old floor's height instead; stairs go down a step at a time.
       if (this.floorY !== null && (h === null || pos.y - h < this.floorY - STEP_M)) h = pos.y - this.floorY;
       if (h !== null) this.floorY = pos.y - h;
-      if (h === null) this.vy = 0;
-      else if (h < this.eye) { pos.y += (this.eye - h) * Math.min(1, dt / RISE_TAU_S); this.vy = 0; }
-      else { this.vy = Math.min(this.vy + FALL_MS2 * dt, 20); pos.y -= Math.min(this.vy * dt, h - this.eye); if (h - this.eye < 1e-3) this.vy = 0; }
+      // The camera follows the floor through a deadband, a persistence test and a low-pass filter. A splat floor is
+      // uneven, and following it directly bobbed the camera 8.4 cm per metre walked on m0c08's flat route legs
+      // (50 cm/s at 6 m/s), which the owner saw as constant shaking; with these 3.9 cm per metre. The price is lag on
+      // stairs: at 6 m/s up m0c08's stair the camera runs about 0.5 m below the capture height and catches up a
+      // quarter second after the top. The step and hole checks above use the raw floor, so that lag is not taken
+      // for a wall.
+      if (this.floorY !== null) {
+        // A real floor is flat and a stair step is 15 cm or more, so changes within FLOOR_DEADBAND_M are noise. Larger
+        // ones are followed only once the floor has stayed above (or below) the followed height over FLOOR_PERSIST_M
+        // of walking: the median of the rays still jumps between the floor and a floater or a low object for a tick
+        // or two (10-45 cm on m0c08), while a step or a stair keeps the floor on one side.
+        const moved = Math.hypot(pos.x - this.from.x, pos.z - this.from.z), dev = this.floorY - (this.floorT ?? this.floorY);
+        const side = Math.abs(dev) <= FLOOR_DEADBAND_M ? 0 : Math.sign(dev);
+        if (this.floorT === null) this.floorT = this.floorY;
+        else if (side === 0) this.devM = 0;
+        else if (side === this.devSide && (this.devM += moved) >= FLOOR_PERSIST_M) { this.floorT = this.floorY; this.devM = 0; }
+        else if (side !== this.devSide) this.devM = moved;
+        this.devSide = side;
+        this.floorS = this.floorS ?? this.floorT;
+        this.floorS += (this.floorT - this.floorS) * (1 - Math.exp(-dt / FLOOR_TAU_S));
+        pos.y = this.floorS + this.eye;
+      }
       this._push(pos);
     }
     this.from.copy(pos);

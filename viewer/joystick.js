@@ -3,8 +3,9 @@
 //   (analogue: a small push walks slowly). Forward/back stay horizontal (no climbing when looking up).
 // - Bottom right: up and down buttons (world vertical), so changing height needs no turning.
 // - Right half (outside the buttons): drag the view (the scene follows the finger: swipe left turns right, swipe up
-//   looks down; x = yaw about world up, y = pitch, clamped). Two fingers that go down together
-//   (within PINCH_MS): pinch to move forward/back along the view.
+//   looks down; x = yaw about world up, y = pitch, clamped). Two fingers that go down together (within PINCH_MS) on
+//   the same half: pinch to move forward/back along the view. One on each half keeps its half's role (move and look),
+//   however close together they land: thumbs on both halves at once used to start a pinch.
 // Pointer events, so the pad, the up/down buttons and a look drag all work at the same time. The page itself must
 // not zoom: index.html sets the viewport (user-scalable=no) and touch-action:none, and blocks Safari's gestures.
 import * as THREE from "three";
@@ -115,7 +116,8 @@ export class Joysticks {
       const now = performance.now();
       const p = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t: now, role: e.clientX < innerWidth / 2 ? "stick" : "look" };
       const other = [...this.look.values()].find((q) => q.role !== "pinch" && now - q.t < PINCH_MS);
-      if (other && this.look.size === 1) {          // a second finger right after the first: both pinch
+      const sameHalf = other && (other.x0 < innerWidth / 2) === (p.x0 < innerWidth / 2);
+      if (other && sameHalf && this.look.size === 1) {   // a second finger right after the first, on its half: both pinch
         if (other.role === "stick") this._stickOff();
         other.role = p.role = "pinch"; this.pinchDist = null;
       } else if (p.role === "stick" && [...this.look.values()].some((q) => q.role === "stick")) p.role = "look"; // one stick
