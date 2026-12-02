@@ -40,6 +40,8 @@ ap.add_argument("--res", type=int, default=480, help="sweep render size (square 
 ap.add_argument("--a_surf", type=float, default=0.9, help="alpha above which a pixel is a surface")
 ap.add_argument("--m_agree", default="0.04,0.02", help="same-surface tolerance: a + b * depth (m)")
 ap.add_argument("--m_pass", default="0.08,0.03", help="see-through margin: a + b * depth (m), plus half the Gaussian's size")
+ap.add_argument("--sat", type=float, default=0.96, help="sweep: interior parts ignore pixels brighter than this in all "
+                "channels (blown-out windows: no evidence of what is outside); 0 = off")
 ap.add_argument("--dup_ratio", type=float, default=0.7, help="dup: the other part must have seen it this much closer")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
@@ -153,7 +155,13 @@ def sweep_mode():
         step = views[0]["w"] // a.res
         gk = {n: v[off[k]:off[k + 1]] for n, v in G.items()}
         log(p["name"], len(views), "views,", n_k[k], "Gaussians")
-        masks = pool.map(lambda f: read_mask(p, f, step), views)
+        def load(f, step=step, p=p):
+            m = read_mask(p, f, step)
+            if a.sat > 0 and not p.get("exterior"):
+                im = np.asarray(Image.open(os.path.join(p["data"], "images", f["image"])).convert("RGB"))[step // 2::step, step // 2::step]
+                m = np.where(im.min(2) > a.sat * 255, 0, m).astype(np.uint8)
+            return m
+        masks = pool.map(load, views)
         for i, (fr, m) in enumerate(zip(views, masks)):
             W, Km = cam(fr, p["sim3"], 1.0 / step); w = h = a.res
             with torch.no_grad():
@@ -163,6 +171,7 @@ def sweep_mode():
                 Dmin = -F.max_pool2d(-Dm[None, None], 3, 1, 1)[0, 0]       # nearest surface around the pixel
                 mt = torch.tensor(np.ascontiguousarray(m), device=dev)
                 valid = mt > 127; skypx = valid & (mt <= 250)
+                valid &= -F.max_pool2d(-valid[None, None].float(), 3, 1, 1)[0, 0] > 0.5   # also the rim of ignored areas
                 R = torch.tensor(W[:3, :3], dtype=torch.float32, device=dev); t = torch.tensor(W[:3, 3], dtype=torch.float32, device=dev)
                 c = -R.T @ t
                 pc = means @ R.T + t; z = pc[:, 2]

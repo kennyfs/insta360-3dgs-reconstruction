@@ -41,6 +41,7 @@ ap.add_argument("--workers", type=int, default=10)
 ap.add_argument("--zones", type=int, default=1, help="exterior views ignore pixels that look into the building (see ZONE)")
 ap.add_argument("--freeze", type=int, default=0, help="also give exterior views no gradient on interior Gaussians (this also "
                 "stops their sky loss from clearing interior parts' floaters just outside the windows, hence off)")
+ap.add_argument("--asym", type=int, default=0)
 ap.add_argument("--init_ply", default="", help="start from this merged-frame PLY instead of the parts")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
@@ -81,10 +82,11 @@ else:
         own = lambda X: X[np.arange(N), pid0]
         own_vis, own_d = own(vis), own(dvis)
         other = np.ones((N, K), bool); other[np.arange(N), pid0] = False
-        # Interior cameras see the outside only through (often blown-out) windows, so they never remove an exterior
-        # part's Gaussians: their "see-through" there is the window, and the exterior part's facade must stay.
-        ext = np.array([bool(p.get("exterior")) for p in P])
-        other &= ~(ext[pid0][:, None] & ~ext[None, :])
+        # --asym: interior cameras never remove an exterior part's Gaussians (tried: it also kept the exterior part's
+        # clutter inside the corridors; merge2.py sweep --sat, which ignores blown-out windows, is the better fix).
+        if a.asym:
+            ext = np.array([bool(p.get("exterior")) for p in P])
+            other &= ~(ext[pid0][:, None] & ~ext[None, :])
         R = {"unseen": lambda: own_vis == 0,
              "sky": lambda: ((sky >= 2) & (sky >= 0.25 * np.maximum(vis, 1))).any(1),
              "through": lambda: (other & (pas >= 2) & (pas >= 0.5 * (pas + agr)) & (dpas < own_d[:, None])).any(1),
