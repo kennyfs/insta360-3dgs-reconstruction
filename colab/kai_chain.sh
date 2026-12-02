@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Kaigake one-shot job on a Colab L4: pull data from Drive -> train (official gsplat MCMC + visible_adam) ->
 # floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
+# TRAINER=spirula: Spirula Studio at full resolution instead of gsplat (STEPS, CAP, SP_EXTRA; CMP_RUN=v3 also evaluates that
+#      run's pruned PLY on the same holdout), then the same post steps from its PLY via ply_to_ckpt.py.
 # Densified data: ADD_VIEWS="a.tar b.tar" (Drive work/kai/ or $WS:kai/) with images/<VIEW>/... of added frames. Continue from a Drive checkpoint:
 #      INIT_DRIVE=work/kai/out_<tag>/ckpts/ckpt_<step>_rank0.pt; train_<tag>/xform.json (the old run's training transform)
 #      is used as TOYO_XFORM_IN. Add EXTRA="--means_lr 1.6e-6 --sh_degree_interval 1" so the converged model is not shaken.
@@ -48,11 +50,39 @@ LOG=/content/kai_chain_$RUN.log
   [ -s /content/kai_init.pt ] && [ -n "${INIT_DRIVE:-}" ] && export TOYO_INIT_CKPT=${TOYO_INIT_CKPT:-/content/kai_init.pt}
   [ -s $D/xform.json ] && export TOYO_XFORM_IN=${TOYO_XFORM_IN:-$D/xform.json}
   echo "init ckpt: ${TOYO_INIT_CKPT:-none}, xform in: ${TOYO_XFORM_IN:-none}"
-  cd /content/kai_code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
-    python simple_trainer.py mcmc --data_dir $D --data_factor ${FACTOR:-2} --result_dir $O --disable_viewer --disable_video \
-    --max_steps $STEPS --eval_steps $EVAL --save_steps ${SAVE:-$STEPS} --save_ply --ply_steps $STEPS --antialiased \
-    --strategy.cap-max $CAP --visible_adam ${EXTRA:-} > /content/kai_train_$RUN.log 2>&1
-  echo "TRAIN_RC=$?"; tail -3 /content/kai_train_$RUN.log; ls $O/stats; el train
+  if [ "${TRAINER:-gsplat}" = spirula ]; then
+    # Spirula Studio (full resolution, streams images from disk), then its PLY -> gsplat ckpt in our training coords
+    B=/content/spirula/src/build_vulkan/spirula
+    mkdir -p /etc/vulkan/icd.d
+    echo '{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib64-nvidia/libEGL_nvidia.so.0","api_version":"1.4.312"}}' > /etc/vulkan/icd.d/nvidia_icd.json
+    export LD_LIBRARY_PATH=/usr/lib64-nvidia:${LD_LIBRARY_PATH:-} XDG_RUNTIME_DIR=/tmp
+    [ -x $B ] || bash /content/kai_code/colab/spirula_build.sh || { echo SPIRULA_BUILD_FAILED; exit 1; }
+    tail -1 /content/spirula/build.log 2>/dev/null; el build
+    cd /content/kai_code && python scripts/to_nerfstudio.py $D $D --mask_prefix masks_train/
+    mkdir -p $O/ckpts
+    $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
+       --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
+       --background-transparency-suppression random ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+       | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed|emory/' > /content/kai_train_$RUN.log
+    echo "TRAIN_RC=${PIPESTATUS[0]}"; tail -3 /content/kai_train_$RUN.log; el train
+    PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1)
+    cp $PLY $O/spirula.ply; cp $D/outputs/run/*.json $O/ 2>/dev/null
+    cd /content/kai_code/colab
+    python eval_ply.py $O/spirula.ply $D/holdout.json $D $O/eval_holdout.json --save_dir $O/holdout_cmp
+    if [ -n "${CMP_RUN:-}" ]; then  # the same holdout with an earlier gsplat run's pruned PLY (training coords)
+      rclone copy gk:work/kai/out_$CMP_RUN/prune/pruned_${THR}.ply /content/cmp_$CMP_RUN/ -q 2>&1 | grep -v client_id
+      rclone copy gk:work/kai/out_$CMP_RUN/toyo_transform.json /content/cmp_$CMP_RUN/ -q 2>&1 | grep -v client_id
+      python3 -c "import json,sys; json.dump({'T': json.load(open(sys.argv[1]))['transform']}, open(sys.argv[2],'w'))" /content/cmp_$CMP_RUN/toyo_transform.json /content/cmp_$CMP_RUN/xf.json
+      python eval_ply.py /content/cmp_$CMP_RUN/pruned_${THR}.ply $D/holdout.json $D $O/eval_holdout_$CMP_RUN.json --xform /content/cmp_$CMP_RUN/xf.json --save_dir $O/holdout_cmp_$CMP_RUN
+    fi
+    python ply_to_ckpt.py $O/spirula.ply $D $O/ckpts/ckpt_${STEPS}_rank0.pt $O/toyo_transform.json --step $STEPS; el eval
+  else
+    cd /content/kai_code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
+      python simple_trainer.py mcmc --data_dir $D --data_factor ${FACTOR:-2} --result_dir $O --disable_viewer --disable_video \
+      --max_steps $STEPS --eval_steps $EVAL --save_steps ${SAVE:-$STEPS} --save_ply --ply_steps $STEPS --antialiased \
+      --strategy.cap-max $CAP --visible_adam ${EXTRA:-} > /content/kai_train_$RUN.log 2>&1
+    echo "TRAIN_RC=$?"; tail -3 /content/kai_train_$RUN.log; ls $O/stats; el train
+  fi
   CK0=$(ls -t $O/ckpts/ckpt_*_rank0.pt | head -1)
   cd /content/kai_code/colab && python prune_splats.py $D $CK0 $O/prune --thr ${PRUNE_LIST:-1,$THR,4}; el prune
   python - "$CK0" "$O/toyo_transform.json" "$O/prune/importance.pt" "$THR" "$O/ckpt_scene_pruned.pt" <<'PY'
