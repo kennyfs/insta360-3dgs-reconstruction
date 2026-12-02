@@ -18,7 +18,7 @@ D=/content/m1s_$NAME; O=/content/r_m1_$NAME; LOG=/content/m1_$NAME.log
   cd /content/code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
     TOYO_AIR_R_M=${AIR_R:-0.3} TOYO_AIR_DOWN_M=${AIR_DOWN:-0.9} python simple_trainer.py mcmc --data_dir $D --data_factor ${FACTOR:-2} \
     --result_dir $O --disable_viewer --disable_video --max_steps $STEPS --eval_steps 3000 10000 $STEPS \
-    --save_steps $STEPS --save_ply --ply_steps $STEPS --antialiased --strategy.cap-max $CAP --visible_adam ${EXTRA:-} &
+    --save_steps $STEPS --save_ply --ply_steps ${PLY_STEPS:-$STEPS} --antialiased --strategy.cap-max $CAP --visible_adam ${EXTRA:-} &
   TP=$!
   while kill -0 $TP 2>/dev/null; do
     f=$O/stats/val_step2999.json

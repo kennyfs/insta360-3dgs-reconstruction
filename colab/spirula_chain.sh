@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# One scene with Spirula Studio: train -> PLY -> gsplat checkpoint (ply_to_ckpt.py) -> person vote + floater prune
+# -> clean checkpoint -> holdout eval -> fly-through -> push to the workstation (xfer train/out_NAME). Log: /content/sc_NAME.log
+# Env: NAME; DATA_TAR (Drive path of NAME_data.tar: scene.json, points.npy, images/, masks_train/, masks_vote/);
+#   STEPS (15000), CAP (2500000), FRAC (vote share, 0.5), SP_EXTRA (extra spirula flags),
+#   SKY=1 -> --background-mode skybox (exterior scenes only; the viewer must then draw sky.webp).
+# Same post steps and output layout as m1_chain.sh (ckpt_scene_clean.pt, vote/, stills/, flythrough.mp4).
+export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
+WS=${WS_SSH:?WS_SSH missing (vm.env)}; NAME=${NAME:?}; STEPS=${STEPS:-15000}; CAP=${CAP:-2500000}; FRAC=${FRAC:-0.5}
+D=/content/s_$NAME; O=/content/r_$NAME; LOG=/content/sc_$NAME.log
+B=/content/spirula/src/build_vulkan/spirula
+{
+  bash /content/code/colab/setup_vm.sh
+  # Spirula (Vulkan through the EGL ICD; GLX gives VK_ERROR_INCOMPATIBLE_DRIVER on Colab)
+  echo '{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib64-nvidia/libEGL_nvidia.so.0","api_version":"1.4.312"}}' > /etc/vulkan/icd.d/nvidia_icd.json 2>/dev/null \
+    || { mkdir -p /etc/vulkan/icd.d && echo '{"file_format_version":"1.0.1","ICD":{"library_path":"/usr/lib64-nvidia/libEGL_nvidia.so.0","api_version":"1.4.312"}}' > /etc/vulkan/icd.d/nvidia_icd.json; }
+  export LD_LIBRARY_PATH=/usr/lib64-nvidia:$LD_LIBRARY_PATH XDG_RUNTIME_DIR=/tmp
+  [ -x $B ] || bash /content/code/colab/spirula_build.sh || { echo SPIRULA_BUILD_FAILED; exit 1; }
+  mkdir -p $D $O
+  [ -f $D/scene.json ] || { t=$(date +%s); rclone copy "gd:${DATA_TAR:?}" /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id
+    tar xf /content/$(basename $DATA_TAR) -C $D && rm /content/$(basename $DATA_TAR); echo "data $(( $(date +%s)-t ))s"; }
+  cd /content/code && python scripts/to_nerfstudio.py $D $D --mask_prefix masks_train/
+  SKYF=""; [ "${SKY:-0}" = 1 ] && SKYF="--background-mode skybox"
+  t=$(date +%s)
+  $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
+     --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
+     --background-transparency-suppression random $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+     | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed/'
+  echo "TRAIN_RC=${PIPESTATUS[0]} train $(( $(date +%s)-t ))s"
+  PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1); echo "PLY=$PLY"
+  cp $PLY $O/spirula.ply; cp $D/outputs/run/*.json $O/ 2>/dev/null; cp $D/outputs/run/background.webp $O/sky.webp 2>/dev/null
+  cd /content/code/colab
+  python eval_ply.py $O/spirula.ply $D/holdout.json $D $O/eval_holdout.json --save_dir $O/holdout_cmp
+  python ply_to_ckpt.py $O/spirula.ply $D $O/ckpt_raw.pt $O/toyo_transform.json --step $STEPS
+  python person_vote.py $D $O/ckpt_raw.pt $O/vote --rule count --frac 0.4,0.5,0.6 || echo VOTE_FAILED
+  python - "$O/ckpt_raw.pt" "$O/toyo_transform.json" "$O/vote/keep_$FRAC.pt" "$O/ckpt_scene_clean.pt" <<'PY'
+import json, sys, numpy as np, torch
+ck = torch.load(sys.argv[1], map_location="cpu", weights_only=False); T = np.array(json.load(open(sys.argv[2]))["transform"])
+s = float(np.cbrt(np.linalg.det(T[:3, :3]))); c = (-T[:3, 3] / s).tolist()
+keep = torch.load(sys.argv[3])
+torch.save({"step": ck["step"], "splats": {k: v[keep] for k, v in ck["splats"].items()}, "norm": {"c": c, "s": s}}, sys.argv[4])
+print("clean ckpt kept", int(keep.sum()), "of", len(keep))
+PY
+  python render_path.py $D $O/ckpt_scene_clean.pt $O/flythrough.mp4 --frames_dir $O/stills
+  rsync -a --exclude 'ckpt_*.pt' --exclude spirula.ply $O/ $WS:train/out_$NAME/ && echo pushed_ws
+  rclone copy $O gd:work/train/out_$NAME --include "*.pt" --include "spirula.ply" -q 2>&1 | grep -v client_id; echo pushed_drive
+} > $LOG 2>&1
+echo SPIRULA_CHAIN_DONE >> $LOG
