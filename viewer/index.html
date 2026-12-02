@@ -2,12 +2,13 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>しゃくなげ學校（旧鎌掛小学校）3DGS</title>
 <style>
   :root { --ink:#f4f1ea; --muted:#b9b3a6; --panel:rgba(22,20,18,.78); --line:rgba(255,255,255,.14); --accent:#e0a64a; }
   html,body { margin:0; height:100%; background:#111; color:var(--ink); font:14px/1.45 system-ui,"Noto Sans TC",sans-serif; overflow:hidden; }
-  canvas { display:block; }
+  canvas { display:block; touch-action:none; }
+  html,body { touch-action:none; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
   #hud { position:fixed; left:12px; top:12px; max-width:min(360px,calc(100vw - 24px)); background:var(--panel); border:1px solid var(--line);
          border-radius:10px; padding:10px 12px; backdrop-filter:blur(6px); }
   #hud h1 { font-size:15px; margin:0 0 6px; font-weight:600; letter-spacing:.02em; }
@@ -62,10 +63,10 @@
 
 <script type="module">
 import * as THREE from "three";
-import { SparkRenderer, SplatMesh, SparkControls } from "@sparkjsdev/spark";
-import { Joysticks, shouldShowJoysticks } from "./joystick.js";
-import { FlyControls } from "./fly.js";
-import { LANGS, STR, pickLang, saveLang } from "./i18n.js";
+import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12022002";
+import { FlyControls } from "./fly.js?v=12022002";
+import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12022002";
 
 const $ = (id) => document.getElementById(id);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
@@ -81,11 +82,15 @@ let lang = pickLang(), L = STR[lang];
 let statFn = null; // re-renders the status line after a language change
 $("loadtxt").textContent = L.loading; document.documentElement.lang = lang; document.title = L.title;
 let speed = 1.5; // m/s
-// touch devices (or ?joy=1): two joysticks + drag to look (SparkControls). Desktop: Minecraft-style flight (fly.js).
+// touch devices (or ?joy=1): floating move stick on the left half, up/down buttons bottom right, drag to look on the right half,
+// pinch to move forward/back (joystick.js). Desktop: Minecraft-style flight (fly.js).
 const touch = shouldShowJoysticks();
-const controls = touch ? new SparkControls({ canvas: renderer.domElement }) : null;
-if (controls) controls.fpsMovement.moveSpeed = speed;
-const joy = touch ? new Joysticks({ getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
+const joy = touch ? new Joysticks({ canvas: renderer.domElement, getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
+// the page must never zoom (pinch is a camera gesture): Safari ignores user-scalable=no, so also block its gesture
+// events and multi-finger touchmove defaults
+for (const t of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
+document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
 const fly = touch ? null : new FlyControls({ canvas: renderer.domElement, getSpeed: () => speed,
   onLockChange: (on) => $("lockhint").classList.toggle("hidden", on) });
 if (touch) {
@@ -120,7 +125,7 @@ function applyLang() {
 for (const [k, v] of Object.entries(LANGS)) $("lang").add(new Option(v, k));
 $("lang").value = lang;
 $("lang").onchange = () => { lang = $("lang").value; saveLang(lang); applyLang(); $("lang").blur(); };
-function setSpeed(v) { speed = Math.min(6, Math.max(0.3, v)); if (controls) controls.fpsMovement.moveSpeed = speed;
+function setSpeed(v) { speed = Math.min(6, Math.max(0.3, v)); 
   $("speed").value = speed; $("speedv").textContent = `${speed.toFixed(1)} m/s`; }
 // wheel = zoom (field of view); the mouse turns proportionally slower when zoomed in. Middle click resets.
 const FOV0 = camera.fov;
@@ -154,6 +159,11 @@ function step(d) {
 // Splat budget (?budget= in millions; default: none on desktop, 2M on touch devices): when a nearer part does not
 // fit, the farthest loaded part is released, but only if it is clearly farther than the newcomer
 // (d_far >= 1.5 * d_new + 5 m). That margin keeps two parts at similar distances from swapping back and forth.
+// Level of detail (Spark's own LoD; ?lod=0 off, ?lod=1 on, ?lod=quality slower build, better merge): each part gets an
+// LoD tree built in Spark's worker when it loads, and Spark draws at most a target number of splats per frame, merging
+// distant ones (its targets: 1.5M iPhone, 1M Android, 2.5M desktop; ?lodn= in millions overrides). Default: on.
+const LOD = (() => { const v = params.get("lod"); return v === "0" ? undefined : v === "quality" ? "quality" : true; })();
+{ const q = parseFloat(params.get("lodn")); if (q > 0) spark.lodSplatCount = q * 1e6; }
 const BUDGET = (() => { const q = parseFloat(params.get("budget")); return q > 0 ? q * 1e6 : q === 0 || !touch ? Infinity : 2e6; })();
 const partDist = (p) => (p.box ? p.box.distanceToPoint(camera.position) : 0);
 const loadedSplats = () => parts.reduce((a, p) => a + (p.state === 2 ? p.n : 0), 0);
@@ -170,12 +180,12 @@ function showProgress() {
 function startPart(p) {
   const gen = loadGen, c = cur;
   p.state = 1; p.got = 0;
-  const m = new SplatMesh({ url: p.url, onProgress: (e) => { if (gen !== loadGen) return; p.got = e.loaded; p.tot = e.lengthComputable ? e.total : 0; showProgress(); } });
+  const m = new SplatMesh({ url: p.url, lod: LOD, onProgress: (e) => { if (gen !== loadGen) return; p.got = e.loaded; p.tot = e.lengthComputable ? e.total : 0; showProgress(); } });
   m.quaternion.fromArray(c.quat); m.position.fromArray(c.pos);
   p.mesh = m;
   return m.initialized.then(() => {
     if (gen !== loadGen || p.mesh !== m) { m.dispose?.(); return; }
-    scene.add(m); p.state = 2; p.n = p.n || (m.packedSplats?.numSplats ?? m.numSplats ?? 0);
+    scene.add(m); p.state = 2; p.n = p.n || m.packedSplats?.numSplats || m.extSplats?.numSplats || m.numSplats || 0;
     $("load").classList.add("hidden"); showProgress(); manageParts();
   }, (e) => { console.error("part failed", p.url, e); if (gen === loadGen) { p.state = 3; p.mesh = null; showProgress(); manageParts(); } });
 }
@@ -194,8 +204,34 @@ function manageParts() {
     startPart(cand);
   }
 }
+// Learned sky (exterior scenes trained with Spirula's skybox): "sky": {"url": equirect image, "m": 3x3 row-major rotation from
+// viewer directions to the trainer's frame}. Spirula's equirect convention (checkpoint/BackgroundExport.cpp): for a unit
+// direction d in its frame, lat = asin(d.y), lon = atan2(d.x, d.z); u = lon / 2pi + 0.5, v = 0.5 - lat / pi (v from the top).
+// Drawn as a large sphere around the camera, before the splats, without depth writes.
+let sky = null;
+function setSky(cfg) {
+  if (sky) { scene.remove(sky); sky.material.uniforms.map.value?.dispose(); sky.material.dispose(); sky.geometry.dispose(); sky = null; }
+  if (!cfg?.url) return;
+  const tex = new THREE.TextureLoader().load(cfg.url); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  const m = new THREE.Matrix3().fromArray(cfg.m ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]).transpose(); // fromArray is column-major
+  const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false,
+    uniforms: { map: { value: tex }, M: { value: m } },
+    vertexShader: "varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
+    fragmentShader: `uniform sampler2D map; uniform mat3 M; varying vec3 vDir;
+      void main() { vec3 d = normalize(M * normalize(vDir));
+        vec2 uv = vec2(atan(d.x, d.z) / 6.28318530718 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
+        gl_FragColor = vec4(texture2D(map, uv).rgb, 1.0);
+        #include <colorspace_fragment>
+      }` });
+  sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), mat);
+  sky.renderOrder = -1; sky.frustumCulled = false;
+  sky.onBeforeRender = () => sky.position.copy(camera.position);
+  scene.add(sky);
+}
 async function load(i) {
   cur = metas[i]; wp = 0; loadGen++;
+  setSky(cur.sky);
   for (const p of parts) if (p.mesh) { scene.remove(p.mesh); p.mesh.dispose?.(); }
   const V = (a) => new THREE.Vector3().fromArray(a);
   parts = (cur.parts ?? (cur.urls ?? [cur.url]).map((url) => ({ url }))).map((q) => ({ url: q.url, bytes: q.bytes ?? 0, n: q.n ?? 0,
@@ -205,7 +241,7 @@ async function load(i) {
   manageParts();
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
-window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { budget: BUDGET, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
+window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { budget: BUDGET, lod: LOD ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
 
 metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
 for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
@@ -228,7 +264,7 @@ await load(+$("scene").value);
 const clock = new THREE.Clock();
 let partTick = 0;
 renderer.setAnimationLoop(() => {
-  const dt = clock.getDelta(); controls?.update(camera); joy?.update(camera, dt); fly?.update(camera, dt);
+  const dt = clock.getDelta(); joy?.update(camera, dt); fly?.update(camera, dt);
   if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); }  // load / release parts as the camera moves
   renderer.render(scene, camera);
 });

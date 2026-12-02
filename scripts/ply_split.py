@@ -9,6 +9,7 @@ Usage: ply_split.py IN.ply K OUT_PREFIX
      (0.5-99.5 percentile box, so a few floaters do not inflate it).
 """
 import json
+import re
 import sys
 
 import numpy as np
@@ -39,7 +40,7 @@ meta = []
 for i, idx in enumerate(split(np.arange(n), k)):
     part = d[np.sort(idx)]
     out = f"{prefix}_{i}.ply"
-    open(out, "wb").write(hdr.replace(f"element vertex {n}\n", f"element vertex {len(part)}\n").encode() + part.tobytes())
+    open(out, "wb").write(re.sub(r"element vertex \d+\n", f"element vertex {len(part)}\n", hdr).encode() + part.tobytes())
     lo, hi = np.percentile(xyz[idx], [0.5, 99.5], axis=0)
     meta.append({"n": int(len(part)), "min": [round(float(v), 3) for v in lo], "max": [round(float(v), 3) for v in hi]})
     print(f"{out}: {len(part)} gaussians, box {meta[-1]['min']} .. {meta[-1]['max']}")

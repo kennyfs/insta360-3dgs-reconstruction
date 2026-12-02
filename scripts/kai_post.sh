@@ -1,44 +1,34 @@
 #!/usr/bin/env bash
 # Workstation post-processing of a training run: pruned PLY (training coords) -> scene coords -> drop the excluded
-# room -> SPZ -> viewer metadata -> $T/site. Usage: kai_post.sh RUN [THR] [ROOM_JSON]
+# room -> parts (scripts/kai_scene_parts.sh) -> SOG from the VM (out_RUN/sog/) or SPZ here -> viewer metadata -> $T/site. Usage: kai_post.sh RUN [THR] [ROOM_JSON]
 #   inputs: $XFER/kai/out_$RUN/{prune/pruned_<THR>.ply, toyo_transform.json}, $T/train_$RUN/scene.json
-#   output: $T/site/scenes/kaigake_$RUN.spz (or kaigake_${RUN}_<i>.spz parts; PARTS=K forces K), $T/site/scenes.json
+#   output: $T/site/scenes/kaigake_${RUN}_<i>.{sog,spz} parts (PART_MAX / PARTS=K), $T/site/scenes.json
 #   OUT_SCALE: metric correction of the output (default 0.95). SCENE_NAME / META_SCENE override the display name and the scene.json used for the path waypoints.
 set -euo pipefail
 cd "$(dirname "$0")/.." && . ./env.sh
 RUN=$1; THR=${2:-2.0}; ROOM=${3:-$T/room/room.json}
 O=$XFER/kai/out_$RUN; W=$T/post_$RUN; mkdir -p "$W" "$T/site/scenes"
-python scripts/ply_unnormalize.py "$O/prune/pruned_$THR.ply" "$O/toyo_transform.json" "$W/scene.ply"
-if [ -f "$ROOM" ]; then
-  python scripts/room_exclude.py ply "$W/scene.ply" "$ROOM" "$W/scene_x.ply" && mv "$W/scene_x.ply" "$W/scene.ply"
-fi
-# Metric correction about the origin (after the room/box exclusion, which uses scene coordinates): OUT_SCALE, default
-# 0.95 for Kaigake from the satellite scale bar (north-south 70 m vs 73.5 m reconstructed; east wing 57 m vs 60 m).
-S=${OUT_SCALE:-0.95}
-if [ "$S" != 1 ]; then
-  python3 -c "import json,sys; json.dump({'transform': [[1/$S,0,0,0],[0,1/$S,0,0],[0,0,1/$S,0],[0,0,0,1]]}, open(sys.argv[1],'w'))" "$W/outscale.json"
-  python scripts/ply_unnormalize.py "$W/scene.ply" "$W/outscale.json" "$W/scene_s.ply" && mv "$W/scene_s.ply" "$W/scene.ply"
-fi
-# Split into compact parts of at most ${PART_MAX:-350000} Gaussians (about 7 MB as SPZ at SH degree 3; Cloudflare Pages
-# allows 25 MB per file). The viewer loads the parts nearest to the camera first (see "parts" in scenes.json).
-N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); PM=${PART_MAX:-350000}; K=${PARTS:-$(( (N + PM - 1) / PM ))}
-rm -f "$T/site/scenes/kaigake_${RUN}".spz "$T/site/scenes/kaigake_${RUN}"_[0-9]*.spz "$W"/part_*.ply "$W/part.json"
-if [ "$K" -le 1 ]; then
-  (cd "$T/tools/spz" && node ply2spz.mjs "$W/scene.ply" "$T/site/scenes/kaigake_$RUN.spz")
+SD=$T/site/scenes; rm -f "$SD/kaigake_${RUN}".spz "$SD/kaigake_${RUN}"_[0-9]*.spz "$SD/kaigake_${RUN}"_[0-9]*.sog "$W"/part_*.ply "$W/part.json"
+if [ -f "$O/sog/part.json" ]; then
+  # Preferred: SOG parts made on the VM's GPU by colab/kai_sog.sh (same scene preparation, ~15 bytes a splat)
+  EXT=sog; cp "$O/sog/part.json" "$W/part.json"; cp "$O"/sog/kaigake_"${RUN}"_[0-9]*.sog "$SD/"
 else
-  python scripts/ply_split.py "$W/scene.ply" "$K" "$W/part"
-  for i in $(seq 0 $((K - 1))); do (cd "$T/tools/spz" && node ply2spz.mjs "$W/part_$i.ply" "$T/site/scenes/kaigake_${RUN}_$i.spz"); done
+  # Fallback: SPZ parts made here (SPZ needs no GPU; smaller parts, ~7 MB each at SH degree 3)
+  EXT=spz; PART_MAX=${PART_MAX:-350000} scripts/kai_scene_parts.sh "$O/prune/pruned_$THR.ply" "$O/toyo_transform.json" "$ROOM" "$W"
+  for f in "$W"/part_*.ply; do i=${f##*_}; i=${i%.ply}; (cd "$T/tools/spz" && node ply2spz.mjs "$f" "$SD/kaigake_${RUN}_$i.spz"); done
   rm -f "$W"/part_*.ply
 fi
+S=${OUT_SCALE:-0.95}
 python scripts/make_viewer_meta.py "${META_SCENE:-$T/train_$RUN/scene.json}" "$W/meta.json" --id "kaigake_$RUN" \
-  --name "${SCENE_NAME:-しゃくなげ學校（旧鎌掛小学校）$RUN}" --url "scenes/kaigake_$RUN.spz" --view L0D --up 0,0,1 --scale "$S" --every "${META_EVERY:-8}"
-python3 - "$W/meta.json" "$T/site/scenes.json" <<'PY'
+  --name "${SCENE_NAME:-しゃくなげ學校（旧鎌掛小学校）$RUN}" --url "scenes/kaigake_$RUN.$EXT" --view L0D --up 0,0,1 --scale "$S" --every "${META_EVERY:-8}"
+python3 - "$W/meta.json" "$T/site/scenes.json" "$EXT" <<'PY'
 import json, os, sys
 m = json.load(open(sys.argv[1])); p = sys.argv[2]
 import glob
 import numpy as np
 sd = os.path.join(os.path.dirname(p), "scenes")
-files = sorted(glob.glob(os.path.join(sd, m["id"] + "_[0-9]*.spz")), key=lambda f: int(f[:-4].rsplit("_", 1)[1]))
+ext = sys.argv[3]
+files = sorted(glob.glob(os.path.join(sd, m["id"] + "_[0-9]*." + ext)), key=lambda f: int(f[:-4].rsplit("_", 1)[1]))
 pj = os.path.join(os.path.dirname(sys.argv[1]), "part.json")
 if files:  # several SPZ parts of one model: "parts" (with boxes in viewer coordinates) replaces "url"
     boxes = json.load(open(pj)); assert len(boxes) == len(files)
@@ -55,7 +45,7 @@ if files:  # several SPZ parts of one model: "parts" (with boxes in viewer coord
                            "min": v.min(0).round(2).tolist(), "max": v.max(0).round(2).tolist()})
     m["bytes"] = sum(q["bytes"] for q in m["parts"])
 else:
-    m["bytes"] = os.path.getsize(os.path.join(sd, m["id"] + ".spz"))
+    m["bytes"] = os.path.getsize(os.path.join(sd, m["id"] + "." + ext))
 cur = json.load(open(p)) if os.path.exists(p) else []
 cur = [c for c in cur if c.get("id") != m.get("id")] + [m]
 json.dump(cur, open(p, "w"), ensure_ascii=False)
