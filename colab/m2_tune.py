@@ -61,15 +61,17 @@ else:
     A = np.concatenate(parts); del parts
     drop = np.zeros(N, bool)
     # ZONE: glass looks dark from outside and bright from inside, which no set of Gaussians can show. Exterior views would
-    # keep dark blobs inside the corridors, so a Gaussian that an interior part saw (not behind its surfaces), from closer
-    # than any exterior camera did, belongs to the interior, and exterior views leave out pixels that look mostly at such
-    # Gaussians (their sky loss still applies everywhere).
+    # keep dark blobs inside the corridors, so exterior views leave out pixels that look mostly at interior Gaussians
+    # (their sky loss still applies everywhere).
     zone0 = np.zeros(N, bool)
     if a.zones:
         S = torch.load(os.path.join(a.stats, "stats.pt")); assert S["n_k"] == n_k
         vis, dvis = S["vis"].numpy(), S["d_vis"].numpy()
         ii = [k for k, p in enumerate(P) if not p.get("exterior")]; ee = [k for k, p in enumerate(P) if p.get("exterior")]
-        zone0 = (vis[:, ii].sum(1) >= 2) & (dvis[:, ii].min(1) < (dvis[:, ee].min(1) if ee else np.inf))
+        # inside the building: interior cameras saw it and exterior cameras never did (it lies behind their surfaces).
+        # (Closer-to-interior-cameras also took the interior parts' clutter just outside the windows, which only the
+        # exterior views can clear.)
+        zone0 = (vis[:, ii].sum(1) >= 2) & ((vis[:, ee].sum(1) == 0) if ee else True)
         log("interior zone", int(zone0.sum()), "of", N); del S, vis, dvis
     rules = [r for r in a.drop.split(",") if r]
     if rules:
@@ -79,6 +81,10 @@ else:
         own = lambda X: X[np.arange(N), pid0]
         own_vis, own_d = own(vis), own(dvis)
         other = np.ones((N, K), bool); other[np.arange(N), pid0] = False
+        # Interior cameras see the outside only through (often blown-out) windows, so they never remove an exterior
+        # part's Gaussians: their "see-through" there is the window, and the exterior part's facade must stay.
+        ext = np.array([bool(p.get("exterior")) for p in P])
+        other &= ~(ext[pid0][:, None] & ~ext[None, :])
         R = {"unseen": lambda: own_vis == 0,
              "sky": lambda: ((sky >= 2) & (sky >= 0.25 * np.maximum(vis, 1))).any(1),
              "through": lambda: (other & (pas >= 2) & (pas >= 0.5 * (pas + agr)) & (dpas < own_d[:, None])).any(1),
