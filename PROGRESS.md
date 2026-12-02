@@ -110,3 +110,24 @@ Toyosato 的歷史紀錄搬到 `docs/toyosato/`。
 - 11:34 使用者（經豊郷那邊轉達）：先暫停訓練。目前都用半解析度（`--data_factor 2`），而 gsplat 的曝光補償（`--use_bilateral_grid`）沒開。等全解析度＋曝光補償的 A/B 結果再決定。
   - 曝光補償每張訓練影像一組 grid。5.2 萬張用預設 16×16×8 約需 20 GB（含 Adam），要改用 8×8×4（約 2.5 GB）。
   - L4 申請在拿到 GPU 前就停掉。
+
+## 2026-12-02 v4 資料、Spirula 訓練（s4）與公開部署
+- 11:40 使用者決定：改用 Spirula（Vulkan 版 3DGS 訓練器，豊郷那邊已採用）以全解析度訓練補幀後的 v4 資料，並與 v3 在同一批 holdout 上比較。Spirula 預設就有逐張曝光補償（bilateral grid，ppisp），不用另外處理。
+- 衛星影像比例尺檢查：南北 73.5 m 對實際 70 m、東翼 60 m 對 57 m，重建大了約 5%。輸出時乘 0.95（`OUT_SCALE`，只在後處理套用）。左翼南端沒拍到，是拍攝路線本來就沒走進去。
+- 門的狀態：用 `slow_spans.py` 找停下來或轉身的片段（7 段），沒有門開關前後不一致的情形。
+- 13:58 第一次訓練（帳號 A 的 L4）：40k 步太慢。Spirula 每一步用「視角數 / 800」張影像（5.2 萬張時約 65 張），40k 步約 50 輪。改成 4000 步（約 5 輪）、上限 300 萬個 Gaussians。
+- 15:33 VM 在約 1950 步時被 Colab 收回，還沒存到 checkpoint。15:56 重新申請的 VM 在 16:18 編譯途中又被收回。
+  - 原因：改成由 VM 用 rsync 推回狀態檔後，本機不再對 VM 執行任何指令，session 被當成閒置，約 20 分鐘就收回。
+  - 修正：本機監看程式（`scripts/kai_watch.sh`）以 systemd 服務執行，每 5 分鐘對 VM 讀一次實際狀態；checkpoint 每 500 步存一次並同步到 Drive，重啟時自動 `--resume`；Spirula 編譯結果快取到 Drive。
+- 16:55–19:47 第三台 VM 完成訓練：4000 步，2 h 14 min，最後 300 萬個 Gaussians。
+  - 中途 holdout（每 5 張取 1 張，110 張）色彩校正後 PSNR：23.0（500 步）→ 24.6（1k）→ 25.5（1.5k）→ 26.2（2k）→ 26.8（2.5k）→ 27.1（3k）→ 27.4（3.5k）→ 27.6（4k）。最後 500 步只多 0.2，5 輪已接近飽和。
+  - Spirula 預設開內建 viewer，訓練完不會結束：VM 上加了守衛，看到 “Training complete” 3 分鐘後停掉該程序（流程本身已改成 `--disable-viewer 1 --keep-viewer-alive 0`）。
+- **holdout（550 張）**：s4 PSNR 24.55、色彩校正後 26.25；v3（gsplat、半解析度）24.18、24.84。逐張比較 s4 在 504/550 張較好，平均 +1.4 dB；差超過 1 dB 的只有 5 張。放大比較時 s4 的結構明顯較完整。
+- 修剪（門檻 2.0）保留 280 萬個（93.5%），PSNR 25.17 → 25.15；工作人員柱體內刪 34 個。
+- 網頁檔改用 SOG（豊郷那邊比較過：比 SPZ 小，holdout 損失也較少），在 VM 的 GPU 上用 splat-transform 產生，3 個分檔各約 13 MB。
+  - splat-transform 3.13 預設寫 SOG v3，Spark 2.4 只認得 v2，畫面裡每個點都被拉成長條。改成 `--sog-version 2` 後正常。
+- viewer 換成豊郷那邊的新版：Spark LoD 預設開啟、觸控左半邊移動搖桿＋右下上下鍵＋右半邊拖曳畫面＋雙指前後、手機不縮放頁面。
+- 使用者指示：不在工作站上做 CPU 渲染，所有渲染都在 Colab 做。viewer 檢查改用 Colab VM 上的 headless Chromium（ANGLE/Vulkan 跑在 L4 上，`colab/kai_viewer_check.py`）：2,804,245 個 Gaussians 載入 23 秒，沒有錯誤，畫面正常。
+- 21:09 使用者指示用完不關 session，`kai-s4c` 直接交給豊郷那邊接手。
+- 隱私：使用者親自看過飛行影片、截圖和網頁，確認沒有問題。
+- 21:24 **公開部署** https://kaigake-3dgs.pages.dev （只放 s4，3 個 SOG 分檔共 40 MB）。

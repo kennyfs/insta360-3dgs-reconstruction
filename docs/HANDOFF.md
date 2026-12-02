@@ -226,11 +226,9 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
 - **Viewer and publishing.** The viewer code is shared with the Toyosato branch (`viewer/index.html`, `fly.js`,
   `joystick.js`; only the texts in `i18n.js` and the page title differ). To update it, take the files from that branch
   and re-apply the title; do not fork the logic.
-  - `scripts/kai_post.sh RUN` does everything after training on the workstation: pruned PLY to scene coordinates, drop
-    the excluded room, split into parts of at most 1.0M Gaussians (about 20 MB each as SPZ at SH degree 3; Cloudflare
-    Pages allows 25 MB per file), SPZ, `scenes.json` with `urls` and `bytes`.
-  - Check the page without a display: `viewer/tools/shot.mjs` (playwright-core + chrome-headless-shell with
-    SwiftShader). `chrome-headless-shell --screenshot` alone does not work: it takes the picture before the scene loads.
+  - `scripts/kai_post.sh RUN` does everything after training on the workstation: install the SOG parts from the VM
+    (or make SPZ parts here), viewer metadata, `scenes.json` with `parts` and `bytes`.
+  - Check the page on a Colab VM (`colab/kai_viewer_check.sh`), not on the workstation CPU.
   - Publish with `scripts/pages_deploy.sh` (settings in `local.env`). Publish only after the privacy audit
     (`colab/kai_audit.sh`) passes and the user has approved.
 
@@ -255,6 +253,38 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   height above the floor (here p10 = 1.31 m → 1.0 m).
 - **Excluding a whole room is too coarse** for a person who must not appear. Triangulate the person and mask a small
   box fail-closed in all views of the time range (`scripts/box_masks.py`), then drop the splats inside the box.
+
+- **Densified frames (v4) without a new SfM.** `scripts/select_spatial.py` picks frames evenly in space (every 0.1 m of
+  path or 8° of rotation, the sharpest frame mid-bin). `scripts/localize_frames.py` localizes them against the fixed
+  model: SIFT per view, matched to the same view of ±2 registered neighbours, then
+  `estimate_and_refine_generalized_absolute_pose` for the whole rig (self-test: median 0.4 mm, max 0.06°).
+  `scripts/add_localized.py` appends them (skipping frames within 12 of a holdout frame). 1,386 → 5,229 frames.
+  Read the database through read-only sqlite in workers: pycolmap's `Database.open` fails under concurrency.
+- **Spirula (final trainer, run s4).** `colab/kai_chain.sh TRAINER=spirula` (full resolution, `--mask-mode ignore`,
+  `--background-transparency-suppression random`, no skybox indoors).
+  - Size by passes: one step uses views/800 images, so 800 steps = one pass. 4000 steps (5 passes) at 52k views took
+    2 h 14 min on an L4; holdout gains in the last 500 steps were 0.2 dB. Cap 3M.
+  - Resumable: `--steps-per-save 500`; a loop syncs `outputs/run` (the checkpoint is `run.tar`) to Drive every 5 min,
+    and a restart passes `--resume`. The Spirula binary is cached on Drive (the build takes 20–30 min).
+  - Spirula keeps its built-in viewer alive after training by default: pass `--disable-viewer 1 --keep-viewer-alive 0`
+    (the flag needs a value; a bare `--disable-viewer` makes it exit at once). `colab/kai_spguard.py` stops a lingering
+    process anyway.
+  - With a skybox, use `--background-transparency-suppression none`, or the sky never trains (found by the other site).
+  - `colab/kai_midcheck_ply.sh` scores every checkpoint PLY on a fifth of the holdout during training.
+- **Colab reclaims sessions with no kernel activity after about 20–30 min**, even while a detached job runs. Two L4s
+  were lost that way after monitoring switched to a status file pushed by rsync. Run `scripts/kai_watch.sh SESSION RUN`
+  as its own systemd unit: one short exec every 5 min that reads the real status. The workstation's restricted rsync
+  allows one transfer at a time, so concurrent pushes from the VM must retry.
+- **Viewer files are SOG, made on the VM's GPU.** `colab/kai_sog.sh` runs `scripts/kai_scene_parts.sh` (scene coords,
+  staff box exclusion, `OUT_SCALE` 0.95, k-d split at 1M) and `splat-transform -w --sog-version 2`. Spark 2.4 parses
+  only SOG v1/v2; splat-transform ≥ 3.13 writes v3 by default, which renders as long streaks. `kai_post.sh` installs the
+  SOG parts and falls back to SPZ made on the workstation.
+- **No rendering on the workstations** (user rule). Viewer checks run on the VM: `colab/kai_viewer_check.sh` (headless
+  Chromium with ANGLE on Vulkan gets the L4; screenshots along the route plus console errors).
+- **Output scale.** A satellite image with a scale bar showed the reconstruction about 5% too large; `OUT_SCALE=0.95`
+  is applied in post-processing only (viewer speed and eye height).
+- **Published:** https://kaigake-3dgs.pages.dev (s4 only). Redeploy with `VIEWER=$T/deploy scripts/pages_deploy.sh`
+  from a folder that holds only public scenes.
 
 ### Privacy exclusions at Kaigake (people and a room)
 - **People: a verified allowlist, not a classifier threshold.** At a site with few visitors, most YOLO hits (conf 0.2)
