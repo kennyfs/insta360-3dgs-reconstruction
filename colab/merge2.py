@@ -42,6 +42,10 @@ ap.add_argument("--m_agree", default="0.04,0.02", help="same-surface tolerance: 
 ap.add_argument("--m_pass", default="0.08,0.03", help="see-through margin: a + b * depth (m), plus half the Gaussian's size")
 ap.add_argument("--sat", type=float, default=0.96, help="sweep: interior parts ignore pixels brighter than this in all "
                 "channels (blown-out windows: no evidence of what is outside); 0 = off")
+ap.add_argument("--ev_maxscale", type=float, default=1.0, help="sweep: the evidence render (depth, alpha) uses only "
+                "Gaussians smaller than this (m): each part's few huge background Gaussians otherwise pull a wall's expected "
+                "depth metres back, and everything just behind the wall counts as seen through")
+ap.add_argument("--ev_far", type=float, default=60.0, help="sweep: evidence render far plane (m)")
 ap.add_argument("--dup_ratio", type=float, default=0.7, help="dup: the other part must have seen it this much closer")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
@@ -82,14 +86,14 @@ def cam(fr, S, scale=1.0):
     return W, Km
 
 
-def render(g, W, Km, w, h, mode):
+def render(g, W, Km, w, h, mode, far=1e10):
     vm = torch.tensor(W, dtype=torch.float32, device=dev)[None]; Kt = torch.tensor(Km, dtype=torch.float32, device=dev)[None]
     if mode == "rgb":
         img, alpha, _ = rasterization(g["means"], g["quats"], g["scales"], g["opac"], g["sh"], vm, Kt, w, h, sh_degree=3,
                                       render_mode="RGB")
         return img[0].clamp(0, 1), alpha[0, ..., 0]
     img, alpha, _ = rasterization(g["means"], g["quats"], g["scales"], g["opac"], g["rgb"], vm, Kt, w, h,
-                                  render_mode="RGB+ED", near_plane=0.02)
+                                  render_mode="RGB+ED", near_plane=0.02, far_plane=far)
     return img[0, ..., 3], alpha[0, ..., 0]
 
 
@@ -154,6 +158,9 @@ def sweep_mode():
         views = [f for f in fr_all if f["frame_key"] in ks]
         step = views[0]["w"] // a.res
         gk = {n: v[off[k]:off[k + 1]] for n, v in G.items()}
+        small = gk["scales"].max(1).values < a.ev_maxscale
+        gk = {n: v[small] for n, v in gk.items()}
+        log(p["name"], "evidence render uses", int(small.sum()), "of", n_k[k], "Gaussians")
         log(p["name"], len(views), "views,", n_k[k], "Gaussians")
         def load(f, step=step, p=p):
             m = read_mask(p, f, step)
@@ -165,7 +172,7 @@ def sweep_mode():
         for i, (fr, m) in enumerate(zip(views, masks)):
             W, Km = cam(fr, p["sim3"], 1.0 / step); w = h = a.res
             with torch.no_grad():
-                D, A_ = render(gk, W, Km, w, h, "depth")
+                D, A_ = render(gk, W, Km, w, h, "depth", far=a.ev_far)
                 surf_px = A_ > a.a_surf
                 Dm = torch.where(surf_px, D, torch.full_like(D, np.inf))
                 Dmin = -F.max_pool2d(-Dm[None, None], 3, 1, 1)[0, 0]       # nearest surface around the pixel

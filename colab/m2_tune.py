@@ -235,7 +235,7 @@ def save(name):
     return X
 
 
-hist = {"alone": evaluate("alone", alone=not a.init_ply)} if a.steps else {}
+hist = {"alone": evaluate("alone", alone=True)} if not a.init_ply else {}
 hist["start"] = evaluate("start")
 if a.steps == 0:  # evaluate a start only
     json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1); sys.exit(0)
