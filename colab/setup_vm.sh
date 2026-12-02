@@ -14,5 +14,5 @@ python -c "import gsplat" 2>/dev/null || pip install -q gsplat==1.5.3 2>&1 | tai
 if [ ! -d /root/.cache/torch_extensions ] && nvidia-smi --query-gpu=name --format=csv,noheader | grep -q L4; then
   rclone copy gd:work/env/torch_ext_gsplat_sm89.tgz /content/ -q 2>&1 | grep -v client_id; mkdir -p /root/.cache && tar xzf /content/torch_ext_gsplat_sm89.tgz -C /root/.cache
 fi
-python -c "import tyro, torchmetrics" 2>/dev/null || pip install -q tyro torchmetrics ninja 2>&1 | tail -1  # simple_trainer deps (not in the Colab image)
+python -c "import tyro, torchmetrics, tensorly" 2>/dev/null || pip install -q tyro torchmetrics ninja tensorly 2>&1 | tail -1  # simple_trainer deps (not in the Colab image)
 echo SETUP_OK

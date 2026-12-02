@@ -461,6 +461,8 @@ class Runner:
                 ),
             ]
 
+        self._toyo_sky_setup()  # [toyo] optional learned sky panorama (TOYO_SKY)
+
         # Losses & Metrics.
         self.ssim = StructuralSimilarityIndexMeasure(data_range=1.0).to(self.device)
         self.psnr = PeakSignalNoiseRatio(data_range=1.0).to(self.device)
@@ -564,6 +566,55 @@ class Runner:
     #   down to TOYO_AIR_DOWN_M metres below; scene z is up). The photographer is masked out of the images, so
     #   nothing real is there, and these are the floaters seen when flying along the path.
     # ---------------------------------------------------------------------------------------------------------
+    # TOYO_SKY=HxW            learn an equirectangular sky panorama (scene coords, z up; u = azimuth from +x, v = elevation
+    #   from +90 at the top to -90). Each ray adds sky(dir) * (1 - alpha) * w(elev), w = 0 below the horizon and 1 from
+    #   TOYO_SKY_FADE_DEG (default 3) up, so the sky sits at infinity instead of as low blue splats, while the ground
+    #   still has to be covered by splats. Saved as sky_STEP.png next to the PLYs (the viewer uses it as background).
+    def _toyo_sky_setup(self):
+        self._toyo_sky, self.sky_optimizers = None, []
+        spec = os.environ.get("TOYO_SKY")
+        if not spec:
+            return
+        h, w = map(int, spec.lower().split("x"))
+        self._toyo_sky = torch.nn.Parameter(torch.zeros(1, 3, h, w, device=self.device))  # logits -> sigmoid 0.5
+        self.sky_optimizers = [torch.optim.Adam([self._toyo_sky], lr=float(os.environ.get("TOYO_SKY_LR", "0.01")))]
+        T = np.asarray(self.parser.transform, dtype=np.float64)
+        self._toyo_sky_R = torch.from_numpy(T[:3, :3] / np.linalg.norm(T[:3, 0])).float().to(self.device)  # scene -> train
+        self._toyo_sky_fade = math.radians(float(os.environ.get("TOYO_SKY_FADE_DEG", "3")))
+        print(f"[toyo] sky panorama {h}x{w}", flush=True)
+
+    def _toyo_sky_render(self, camtoworlds, Ks, width, height):
+        """[B, H, W, 3] sky colour and [B, H, W, 1] weight for the given cameras (training coords)."""
+        B = camtoworlds.shape[0]
+        yy, xx = torch.meshgrid(torch.arange(height, device=self.device) + 0.5,
+                                torch.arange(width, device=self.device) + 0.5, indexing="ij")
+        d = torch.stack([(xx[None] - Ks[:, 0, 2, None, None]) / Ks[:, 0, 0, None, None],
+                         (yy[None] - Ks[:, 1, 2, None, None]) / Ks[:, 1, 1, None, None],
+                         torch.ones(B, height, width, device=self.device)], -1)  # [B,H,W,3] camera (OpenCV)
+        d = torch.einsum("bij,bhwj->bhwi", camtoworlds[:, :3, :3], d)  # training coords
+        d = torch.einsum("ji,bhwj->bhwi", self._toyo_sky_R, d)  # scene coords (R^T d)
+        d = d / d.norm(dim=-1, keepdim=True)
+        az, el = torch.atan2(d[..., 1], d[..., 0]), torch.asin(d[..., 2].clamp(-1, 1))
+        grid = torch.stack([az / math.pi, -el / (math.pi / 2)], -1)
+        sky = F.grid_sample(torch.sigmoid(self._toyo_sky).expand(B, -1, -1, -1), grid, mode="bilinear",
+                            padding_mode="border", align_corners=False).permute(0, 2, 3, 1)
+        wgt = (el / self._toyo_sky_fade).clamp(0, 1)[..., None]
+        return sky, wgt
+
+    def _toyo_sky_add(self, colors, alphas, camtoworlds, Ks, width, height, masks=None):
+        if self._toyo_sky is None:
+            return colors
+        sky, wgt = self._toyo_sky_render(camtoworlds, Ks, width, height)
+        add = sky * wgt * (1.0 - alphas)
+        if masks is not None:
+            add = add * masks[..., None].float()
+        return colors + add
+
+    def _toyo_sky_save(self, path):
+        if self._toyo_sky is not None:
+            img = (torch.sigmoid(self._toyo_sky)[0].permute(1, 2, 0).detach().cpu().numpy() * 255).round().astype(np.uint8)
+            imageio.imwrite(path, img)
+
     def _toyo_m2t(self):
         return float(np.linalg.norm(self.parser.transform[:3, 0]))  # metres -> training units
 
@@ -749,6 +800,7 @@ class Runner:
                 colors, depths = renders[..., 0:3], renders[..., 3:4]
             else:
                 colors, depths = renders, None
+            colors = self._toyo_sky_add(colors, alphas, camtoworlds, Ks, width, height, masks)
 
             if cfg.use_bilateral_grid:
                 grid_y, grid_x = torch.meshgrid(
@@ -873,6 +925,8 @@ class Runner:
                         data["app_module"] = self.app_module.module.state_dict()
                     else:
                         data["app_module"] = self.app_module.state_dict()
+                if self._toyo_sky is not None:
+                    data["toyo_sky"] = self._toyo_sky.detach().cpu()
                 torch.save(
                     data, f"{self.ckpt_dir}/ckpt_{step}_rank{self.world_rank}.pt"
                 )
@@ -910,6 +964,7 @@ class Runner:
                     format="ply",
                     save_to=f"{self.ply_dir}/point_cloud_{step}.ply",
                 )
+                self._toyo_sky_save(f"{self.ply_dir}/sky_{step}.png")
 
             # Turn Gradients into Sparse Tensor before running optimizer
             if cfg.sparse_grad:
@@ -953,6 +1008,9 @@ class Runner:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
             for optimizer in self.bil_grid_optimizers:
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+            for optimizer in self.sky_optimizers:
                 optimizer.step()
                 optimizer.zero_grad(set_to_none=True)
             for scheduler in schedulers:
@@ -1027,7 +1085,7 @@ class Runner:
 
             torch.cuda.synchronize()
             tic = time.time()
-            colors, _, _ = self.rasterize_splats(
+            colors, alphas_e, _ = self.rasterize_splats(
                 camtoworlds=camtoworlds,
                 Ks=Ks,
                 width=width,
@@ -1037,6 +1095,7 @@ class Runner:
                 far_plane=cfg.far_plane,
                 masks=masks,
             )  # [1, H, W, 3]
+            colors = self._toyo_sky_add(colors, alphas_e, camtoworlds, Ks, width, height, masks)
             torch.cuda.synchronize()
             ellipse_time += max(time.time() - tic, 1e-10)
 

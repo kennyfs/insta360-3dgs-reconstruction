@@ -3,7 +3,7 @@
 Deregisters the chosen frames (segment + kept-frame index range, or camera height above the median of a reference
 segment), then runs incremental mapping from that model with fix_existing_frames, so the frames come back via PnP
 against the trusted structure instead of the global solver's averaged rotations.
-Usage: reregister.py DB MODEL GRAVITY_JSON OUT --seg 085 [--min_rise 0.5 --ref 084] --images IMAGE_DIR [--threads 40]
+Usage: reregister.py DB MODEL GRAVITY_JSON OUT --seg 085 [--min_rise 0.5 --ref 084 | --frames FROM-TO] --images IMAGE_DIR [--threads 40]
 """
 import argparse, json, os
 import numpy as np, pycolmap
@@ -13,13 +13,18 @@ ap.add_argument("db"); ap.add_argument("model"); ap.add_argument("grav"); ap.add
 ap.add_argument("--seg", required=True); ap.add_argument("--ref", default=None)
 ap.add_argument("--min_rise", type=float, default=0.5); ap.add_argument("--threads", type=int, default=40)
 ap.add_argument("--images", required=True)
+ap.add_argument("--frames", default="", help="FROM-TO: deregister the --seg frames in this number range instead of using heights")
 a = ap.parse_args()
 rec = pycolmap.Reconstruction(a.model)
 T = np.array(json.load(open(a.grav))["T"]); R, t = T[:3, :3], T[:3, 3]
 def h(im): return (R @ im.projection_center() + t)[2]
 key = lambda im: im.name.split("/")[1][:10]
 ref = np.median([h(im) for im in rec.images.values() if a.ref and key(im).startswith(a.ref)]) if a.ref else -1e9
-drop = {im.frame_id for im in rec.images.values() if key(im).startswith(a.seg) and h(im) > ref + a.min_rise}
+if a.frames:
+    lo, hi = map(int, a.frames.split("-"))
+    drop = {im.frame_id for im in rec.images.values() if key(im).startswith(a.seg) and lo <= int(key(im).split("_")[1]) <= hi}
+else:
+    drop = {im.frame_id for im in rec.images.values() if key(im).startswith(a.seg) and h(im) > ref + a.min_rise}
 names = sorted({im.name for im in rec.images.values()})
 print("frames", rec.num_frames(), "deregister", len(drop), "ref height", round(float(ref), 2), flush=True)
 for fid in drop:
