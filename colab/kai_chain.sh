@@ -9,7 +9,7 @@
 #      through the environment.
 # Env: DATA_RUN (which train_<tag> inputs to use, default RUN), SAVE (checkpoint steps, default STEPS),
 #      PRUNE_LIST (thresholds to evaluate and export as PLY, default 1,$PRUNE_THR,4; each PLY is ~250 B per Gaussian),
-#      RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
+#      FACTOR (image downsampling, default 2; 1 = full 1440² views), RUN (tag, default v1), PATH_VIEW (forward view for fly-throughs, default L0D), STEPS (40000), CAP (2000000), PRUNE_THR (2.0), MAXS (0.4), TOYO_ONLY (frame-subset
 #      substrings for smoke runs), EXTRA (more simple_trainer flags), EVAL ("7000 20000 STEPS").
 # Inputs on Drive (fallback: rsync from $WS:kai/): views_L0.tar, views_L1.tar (images/, valid/), train_$RUN/{scene.json,points.npy,masks_train.tar,room.json}
 # room.json (optional, scene coords): Gaussians inside are dropped before the renders (privacy exclusion, scripts/room_exclude.py).
@@ -49,7 +49,7 @@ LOG=/content/kai_chain_$RUN.log
   [ -s $D/xform.json ] && export TOYO_XFORM_IN=${TOYO_XFORM_IN:-$D/xform.json}
   echo "init ckpt: ${TOYO_INIT_CKPT:-none}, xform in: ${TOYO_XFORM_IN:-none}"
   cd /content/kai_code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
-    python simple_trainer.py mcmc --data_dir $D --data_factor 2 --result_dir $O --disable_viewer --disable_video \
+    python simple_trainer.py mcmc --data_dir $D --data_factor ${FACTOR:-2} --result_dir $O --disable_viewer --disable_video \
     --max_steps $STEPS --eval_steps $EVAL --save_steps ${SAVE:-$STEPS} --save_ply --ply_steps $STEPS --antialiased \
     --strategy.cap-max $CAP --visible_adam ${EXTRA:-} > /content/kai_train_$RUN.log 2>&1
   echo "TRAIN_RC=$?"; tail -3 /content/kai_train_$RUN.log; ls $O/stats; el train
