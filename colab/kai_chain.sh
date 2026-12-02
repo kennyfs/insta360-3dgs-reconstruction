@@ -84,10 +84,11 @@ LOG=/content/kai_chain_$RUN.log
     nohup bash /content/kai_code/colab/kai_midcheck_ply.sh $RUN > /content/kai_midcheck.log 2>&1 &  # holdout subset per checkpoint
     $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
        --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
-       --background-transparency-suppression random --steps-per-save ${SP_SAVE:-500} --disable-viewer --keep-viewer-alive 0 $RES ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+       --background-transparency-suppression random --steps-per-save ${SP_SAVE:-500} --disable-viewer 1 --keep-viewer-alive 0 $RES ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
        | awk 'NR%20==1 || /rror|nan|NaN|aved|xport|one|ailed|emory/ {print; fflush()}' > /content/kai_train_$RUN.log
     echo "TRAIN_RC=${PIPESTATUS[0]}"; kill $SYNC 2>/dev/null; tail -3 /content/kai_train_$RUN.log; el train
     PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1)
+    [ -n "$PLY" ] && [ -s "$PLY" ] || { echo "NO_PLY: training wrote no PLY; stopping"; echo CHAIN_DONE; exit 1; }
     cp $PLY $O/spirula.ply; cp $D/outputs/run/*.json $O/ 2>/dev/null
     cd /content/kai_code/colab
     python eval_ply.py $O/spirula.ply $D/holdout.json $D $O/eval_holdout.json --save_dir $O/holdout_cmp
