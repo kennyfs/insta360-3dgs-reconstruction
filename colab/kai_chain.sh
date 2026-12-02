@@ -76,7 +76,9 @@ LOG=/content/kai_chain_$RUN.log
     if [ ! -d $D/outputs/run ] && rclone lsf gk:work/kai/out_$RUN/sp_run/ 2>/dev/null | grep -q .; then
       mkdir -p $D/outputs/run && rclone copy gk:work/kai/out_$RUN/sp_run $D/outputs/run -q --transfers 8 2>&1 | grep -v client_id
     fi
-    [ -n "$(find $D/outputs/run -maxdepth 1 -name 'step-*' 2>/dev/null | head -1)" ] && RES="--resume $D/outputs/run" && echo "resuming: $(ls $D/outputs/run | tr '\n' ' ')"
+    # save-only-latest keeps the resumable checkpoint as outputs/run/run.tar (no step-* folders)
+    { [ -s $D/outputs/run/run.tar ] || [ -n "$(find $D/outputs/run -maxdepth 1 -name 'step-*' 2>/dev/null | head -1)" ]; } \
+      && RES="--resume $D/outputs/run" && echo "resuming: $(ls $D/outputs/run | tr '\n' ' ')"
     ( while sleep 300; do [ -d $D/outputs/run ] && rclone sync $D/outputs/run gk:work/kai/out_$RUN/sp_run -q --transfers 8 2>&1 | grep -v client_id; done ) & SYNC=$!
     nohup bash /content/kai_code/colab/kai_midcheck_ply.sh $RUN > /content/kai_midcheck.log 2>&1 &  # holdout subset per checkpoint
     $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
