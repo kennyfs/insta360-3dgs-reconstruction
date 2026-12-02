@@ -9,6 +9,9 @@ With Spirula --mask-mode segment_and_ignore (0-127 ignore, 128-250 empty, 251-25
 Also writes MASK_OUT/_sheet.jpg (a few images with the sky tinted) for checking.
 
 usage: python sky_masks.py SCENE_DIR [--out masks_seg] [--model nvidia/segformer-b2-finetuned-ade-512-512] [--batch 16]
+                          [--min_prob 0.8] [--erode 12]
+x1sky (no threshold, no erosion): the sky held no splats at all, but the main building's top edge went dark/translucent;
+the conservative masks leave the uncertain band along roof lines to the splats.
 """
 import argparse
 import json
@@ -26,6 +29,8 @@ ap.add_argument("--out", default="masks_seg")
 ap.add_argument("--model", default="nvidia/segformer-b2-finetuned-ade-512-512")
 ap.add_argument("--batch", type=int, default=16)
 ap.add_argument("--size", type=int, default=512)
+ap.add_argument("--min_prob", type=float, default=0.0, help="sky only where its softmax probability is at least this")
+ap.add_argument("--erode", type=int, default=0, help="shrink the sky region by this many pixels (mask resolution)")
 a = ap.parse_args()
 
 from transformers import SegformerForSemanticSegmentation  # noqa: E402
@@ -60,7 +65,13 @@ with torch.no_grad():
         logits = model(pixel_values=x).logits  # B, 150, H/4, W/4
         for f, lg, m in zip(chunk, logits, ms):
             up = torch.nn.functional.interpolate(lg[None].float(), size=m.shape, mode="bilinear", align_corners=False)[0]
-            sky = (up.argmax(0) == SKY).cpu().numpy()
+            sk = up.argmax(0) == SKY
+            if a.min_prob > 0:
+                sk &= up.softmax(0)[SKY] >= a.min_prob
+            if a.erode > 0:  # keep a band of "keep" pixels along every sky edge (roof lines, tree tops)
+                k = 2 * a.erode + 1
+                sk = -torch.nn.functional.max_pool2d(-sk[None, None].float(), k, stride=1, padding=a.erode)[0, 0] > 0.5
+            sky = sk.cpu().numpy()
             out = np.where(m < 128, 0, np.where(sky, 192, 255)).astype(np.uint8)
             p = os.path.join(a.scene, a.out, f["mask"]); os.makedirs(os.path.dirname(p), exist_ok=True)
             Image.fromarray(out).save(p)
