@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Kaigake one-shot job on a Colab L4: pull data from Drive -> train (official gsplat MCMC + visible_adam) ->
 # floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
+# Densified data: ADD_VIEWS="a.tar b.tar" (Drive work/kai/ or $WS:kai/) with images/<VIEW>/... of added frames. Continue from a Drive checkpoint:
+#      INIT_DRIVE=work/kai/out_<tag>/ckpts/ckpt_<step>_rank0.pt; train_<tag>/xform.json (the old run's training transform)
+#      is used as TOYO_XFORM_IN. Add EXTRA="--means_lr 1.6e-6 --sh_degree_interval 1" so the converged model is not shaken.
 # Continued training: pass TOYO_INIT_CKPT, TOYO_XFORM_IN, TOYO_OLD_CAMS (e.g. $D/old_cams.npz from train_<tag>),
 #      TOYO_DROP_BEFORE, TOYO_AIR_R_M (see the [toyo] block in colab/ref/simple_trainer.py); they reach the trainer
 #      through the environment.
@@ -28,11 +31,23 @@ LOG=/content/kai_chain_$RUN.log
     [ -s /content/views_$g.tar ] || { echo "views_$g not on Drive, rsync from the workstation"; rsync -a $WS:kai/views_$g.tar /content/; }
     tar xf /content/views_$g.tar -C $D && rm /content/views_$g.tar
   done
-  rm -f $D/scene.json $D/points.npy $D/room.json $D/masks_train.tar $D/old_cams.npz
+  for av in ${ADD_VIEWS:-}; do  # extra frames' images (densification); Drive gk:work/kai/ first, else the workstation
+    [ -f $D/.added_${av%.tar} ] && continue
+    rclone copy gk:work/kai/$av /content/ -q --multi-thread-streams 8 2>&1 | grep -v client_id
+    [ -s /content/$av ] || rsync -a $WS:kai/$av /content/
+    tar xf /content/$av -C $D && rm /content/$av && touch $D/.added_${av%.tar}
+  done
+  if [ -n "${INIT_DRIVE:-}" ] && [ ! -s /content/kai_init.pt ]; then  # checkpoint to continue from (Drive path)
+    rclone copyto "gk:$INIT_DRIVE" /content/kai_init.pt -q 2>&1 | grep -v client_id
+  fi
+  rm -f $D/scene.json $D/points.npy $D/room.json $D/masks_train.tar $D/old_cams.npz $D/xform.json
   rclone copy gk:work/kai/train_$DR $D -q 2>&1 | grep -v client_id
   [ -s $D/masks_train.tar ] && [ -s $D/scene.json ] || { echo "train_$DR not on Drive, rsync from the workstation"; rsync -a $WS:kai/train_$DR/ $D/; }
   cd $D && rm -rf masks_train && tar xf masks_train.tar && rm masks_train.tar
   echo "images $(find $D/images -name '*.jpg' | wc -l), masks $(find $D/masks_train -name '*.png' | wc -l)"; el data
+  [ -s /content/kai_init.pt ] && [ -n "${INIT_DRIVE:-}" ] && export TOYO_INIT_CKPT=${TOYO_INIT_CKPT:-/content/kai_init.pt}
+  [ -s $D/xform.json ] && export TOYO_XFORM_IN=${TOYO_XFORM_IN:-$D/xform.json}
+  echo "init ckpt: ${TOYO_INIT_CKPT:-none}, xform in: ${TOYO_XFORM_IN:-none}"
   cd /content/kai_code/colab/ref && TOYO_NORM=scale TOYO_XFORM_OUT=$O/toyo_transform.json TOYO_MAX_SCALE_M=${MAXS:-0.4} \
     python simple_trainer.py mcmc --data_dir $D --data_factor 2 --result_dir $O --disable_viewer --disable_video \
     --max_steps $STEPS --eval_steps $EVAL --save_steps ${SAVE:-$STEPS} --save_ply --ply_steps $STEPS --antialiased \
