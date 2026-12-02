@@ -35,6 +35,8 @@ ap.add_argument("--prune", type=float, default=0.005)
 ap.add_argument("--prune_every", type=int, default=3000)
 ap.add_argument("--eval_every", type=int, default=10000)
 ap.add_argument("--workers", type=int, default=10)
+ap.add_argument("--zones", type=int, default=1, help="exterior views may not change Gaussians that interior cameras saw "
+                "from closer, and ignore pixels that look into the building (see ZONE below)")
 ap.add_argument("--init_ply", default="", help="start from this merged-frame PLY instead of the parts")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
@@ -45,7 +47,8 @@ torch.manual_seed(0)
 # ------------------------------------------------------------------------------------------------------------ start
 hd = None
 if a.init_ply:
-    hd, _, A = read_ply(a.init_ply); pid0 = np.zeros(len(A), int)
+    hd, _, A = read_ply(a.init_ply); pid0 = np.zeros(len(A), int); zone0 = np.zeros(len(A), bool)
+    if os.path.exists(a.init_ply + ".zone.npy"): zone0 = np.load(a.init_ply + ".zone.npy")
 else:
     parts = []
     for p in P:
@@ -53,6 +56,17 @@ else:
     n_k = [len(A) for A in parts]; N = sum(n_k); pid0 = np.concatenate([np.full(n, k) for k, n in enumerate(n_k)])
     A = np.concatenate(parts); del parts
     drop = np.zeros(N, bool)
+    # ZONE: glass looks dark from outside and bright from inside, which no set of Gaussians can show. Exterior views would
+    # keep dark blobs inside the corridors, so a Gaussian that an interior part saw (not behind its surfaces), from closer
+    # than any exterior camera did, belongs to the interior: exterior views get no gradient on it and leave out pixels
+    # that look mostly at such Gaussians.
+    zone0 = np.zeros(N, bool)
+    if a.zones:
+        S = torch.load(os.path.join(a.stats, "stats.pt")); assert S["n_k"] == n_k
+        vis, dvis = S["vis"].numpy(), S["d_vis"].numpy()
+        ii = [k for k, p in enumerate(P) if not p.get("exterior")]; ee = [k for k, p in enumerate(P) if p.get("exterior")]
+        zone0 = (vis[:, ii].sum(1) >= 2) & (dvis[:, ii].min(1) < (dvis[:, ee].min(1) if ee else np.inf))
+        log("interior zone", int(zone0.sum()), "of", N); del S, vis, dvis
     rules = [r for r in a.drop.split(",") if r]
     if rules:
         S = torch.load(os.path.join(a.stats, "stats.pt")); assert S["n_k"] == n_k
@@ -68,15 +82,15 @@ else:
         for r in rules:
             m = R[r](); log("drop", r, int((m & ~drop).sum())); drop |= m
         del S, vis, pas, agr, sky, dpas, dagr, dvis
-    A = A[~drop]; pid0 = pid0[~drop]
+    A = A[~drop]; pid0 = pid0[~drop]; zone0 = zone0[~drop]
 log("start Gaussians", len(A))
 T = lambda x: torch.tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
 params = torch.nn.ParameterDict({
     "means": T(A[:, 0:3]), "scales": T(A[:, 52:55]), "quats": T(A[:, 55:59]), "opac": T(A[:, 51]),
     "sh0": T(A[:, 3:6])[:, None], "shN": T(A[:, 6:51]).reshape(-1, 3, 15).transpose(1, 2).contiguous()})
 del A
-PID = torch.tensor(pid0, device=dev)
-LR = {"means": a.lr_means, "scales": 5e-3, "quats": 1e-3, "opac": 2.5e-2, "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
+PID = torch.tensor(pid0, device=dev); ZONE = torch.tensor(zone0, device=dev)
+LR = {"means": a.lr_means, "scales": 5e-3, "quats": 1e-3, "opac": 5e-2, "sh0": 2.5e-3, "shN": 2.5e-3 / 20}
 make_opt = lambda: {n: torch.optim.Adam([params[n]], lr=LR[n], eps=1e-15) for n in params}
 opt = make_opt()
 
@@ -124,10 +138,12 @@ def ssim_map(x, y):  # x, y: (3, H, W)
     return ((2 * mx * my + C1) * (2 * sxy + C2) / ((mx ** 2 + my ** 2 + C1) * (sxx + syy + C2)))[0].mean(0)
 
 
-def render(W, Kp, w, h, bg=None, scale=1, sel=None):
+def render(W, Kp, w, h, bg=None, scale=1, sel=None, frozen=None):
     fx, fy, cx, cy = (v / scale for v in Kp)
     Km = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
     g = {n: (v if sel is None else v[sel]) for n, v in params.items()}
+    if frozen is not None:  # these Gaussians are drawn but get no gradient from this view
+        g = {n: torch.where(frozen.view(-1, *[1] * (v.dim() - 1)), v.detach(), v) for n, v in g.items()}
     img, al, _ = rasterization(g["means"], F.normalize(g["quats"], dim=1), torch.exp(g["scales"]), torch.sigmoid(g["opac"]),
                                torch.cat([g["sh0"], g["shN"]], 1), torch.tensor(W, dtype=torch.float32, device=dev)[None],
                                Km, w // scale, h // scale, sh_degree=3)
@@ -179,7 +195,8 @@ def prune(th):
     global PID
     for n in list(params.keys()):
         params[n] = torch.nn.Parameter(params[n].detach()[keep])
-    PID = PID[keep]
+    global ZONE
+    PID = PID[keep]; ZONE = ZONE[keep]
     st = {n: opt[n].state_dict() for n in opt}; opt = make_opt()
     for n in opt:  # carry Adam moments over for the kept Gaussians
         s = st[n]["state"].get(0)
@@ -192,6 +209,17 @@ def prune(th):
 # per-part colour affine used only in training (exposure differs between captures); f1d (the reference frame) stays fixed
 col = torch.nn.Parameter(torch.zeros(K, 3, 4, device=dev)); opt_col = torch.optim.Adam([col], lr=5e-4)
 EYE = torch.eye(3, 4, device=dev)
+def save(name):
+    """Write the current Gaussians as a PLY (merged frame); also used as a checkpoint to restart from (--init_ply)."""
+    with torch.no_grad():
+        q = F.normalize(params["quats"], dim=1)
+        X = torch.cat([params["means"], params["sh0"][:, 0], params["shN"].transpose(1, 2).reshape(-1, 45), params["opac"][:, None],
+                       params["scales"], q], 1).cpu().numpy()
+    write_ply(os.path.join(a.out, name + ".tmp"), hd, X); os.replace(os.path.join(a.out, name + ".tmp"), os.path.join(a.out, name))
+    np.save(os.path.join(a.out, name + ".zone.npy"), ZONE.cpu().numpy())
+    return X
+
+
 hist = {"alone": evaluate("alone", alone=not a.init_ply), "start": evaluate("start")}
 t0 = time.time(); run = {"l1": 0.0, "sky": 0.0, "n": 0}
 for step in range(1, a.steps + 1):
@@ -202,7 +230,18 @@ for step in range(1, a.steps + 1):
     gt = im.to(dev, non_blocking=True).float() / 255; m = m.to(dev)
     keep, skym = split_mask(m, gt, not P[k].get("exterior"))
     bg = torch.rand(3, device=dev)
-    pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale)
+    ext = bool(P[k].get("exterior")) and bool(ZONE.any())
+    pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale, frozen=ZONE if ext else None)
+    if ext:  # leave out pixels that look into the building
+        with torch.no_grad():
+            fx, fy, cx, cy = (v / a.scale for v in Kp)
+            Km = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
+            zc = torch.zeros(len(ZONE), 3, device=dev); zc[:, 0] = ZONE.float()
+            zi, _, _ = rasterization(params["means"], F.normalize(params["quats"], dim=1), torch.exp(params["scales"]),
+                                     torch.sigmoid(params["opac"]), zc, torch.tensor(W, dtype=torch.float32, device=dev)[None],
+                                     Km, w // a.scale, h // a.scale)
+            keep = keep & (zi[0, ..., 0] < 0.5 * al.detach().clamp(min=1e-3))
+            run["ext_px"] = run.get("ext_px", 0.0) + float((zi[0, ..., 0] >= 0.5 * al.detach().clamp(min=1e-3)).float().mean())
     if k > 0:
         M = EYE + col[k]; pr = pr @ M[:, :3].T + M[:, 3]
     kf = keep.float()[..., None]; nk = kf.sum().clamp(min=1)
@@ -218,16 +257,14 @@ for step in range(1, a.steps + 1):
         el = time.time() - t0
         log(f"step {step}/{a.steps} l1 {run['l1'] / run['n']:.4f} sky {run['sky'] / run['n']:.4f} "
             f"n {len(params['means'])} {step / el:.2f} it/s eta {el / step * (a.steps - step) / 60:.0f} min")
+        if "ext_px" in run: log(f"  exterior pixels looking inside: {run['ext_px'] / run['n']:.3f} per step")
         run = {"l1": 0.0, "sky": 0.0, "n": 0}
     if step % a.prune_every == 0 and step < a.steps: prune(a.prune)
     if step % a.eval_every == 0 or step == a.steps:
         hist[str(step)] = evaluate(step); json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1)
+        if step < a.steps: save("ckpt.ply"); log("saved ckpt.ply at step", step)
 prune(a.prune)
-with torch.no_grad():
-    q = F.normalize(params["quats"], dim=1)
-    X = torch.cat([params["means"], params["sh0"][:, 0], params["shN"].transpose(1, 2).reshape(-1, 45), params["opac"][:, None],
-                   params["scales"], q], 1).cpu().numpy()
-write_ply(os.path.join(a.out, "scene.ply"), hd, X)
+X = save("scene.ply")
 hist["final"] = evaluate("final"); hist["n"] = len(X); hist["args"] = vars(a); hist["colour"] = col.detach().cpu().tolist()
 json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1)
 log("TUNE_DONE", len(X))
