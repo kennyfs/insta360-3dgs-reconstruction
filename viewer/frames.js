@@ -17,6 +17,7 @@ import * as THREE from "three";
 const STILL_MS = 250;      // the camera counts as still after this long without a change
 const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];      // pixel ratios the moving resolution steps through
 const RETRY_MS = 60000;    // a step that overloaded the device is not tried again for this long
+const HEAVY_LOSS = 0.25;   // share of the moving time lost to late frames above which a lower frame-rate cap is the better picture
 const PRESETS = {
   // fps: cap while moving (0 = the display's refresh rate). min..move: range of the pixel ratio while moving; it starts at `start` and adapts.
   // still: pixel ratio of the frame that stays. side: cap of the canvas' short side in pixels.
@@ -27,8 +28,10 @@ const PRESETS = {
   // 30 fps with a frame cost near 15 ms is even, and anything that saturates the GPU stutters. Standard and high
   // start at the display's rate all the same (the owner's choice: only the battery saver gives up frame rate from the
   // start), and _adapt lowers the cap to 60 and then 30 on a device that cannot keep up at the lowest resolution.
-  // Power while moving follows splats x frames per second, not pixels: 5.3 W at 0.4-0.5M splats and 30 fps, 3.5 W at
-  // 0.2M, 3.2 W at 15 fps (1.05 W idle), and the same 5.4-5.8 W at four times the pixels. Hence the low LoD targets.
+  // With Spark's LoD, power while moving follows splats x frames per second, not pixels: 5.3 W at 0.4-0.5M splats and
+  // 30 fps, 3.5 W at 0.2M, 3.2 W at 15 fps (1.05 W idle), and the same 5.4-5.8 W at four times the pixels. Hence the
+  // low LoD targets. They only matter where LoD is on: the page turns it off for small scenes on touch devices
+  // (index.html, LOD_FREE_SPLATS), where all splats are drawn for less power than these targets cost.
   touch: {
     perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1.5, side: 1080, lod: 0.25, shrink: true, sortMs: 200, lodMs: 1000 },
     default: { fps: 0, min: 0.75, start: 1, move: 1.5, still: 2, side: 1080, lod: 0.4, shrink: true, sortMs: 150, lodMs: 700 },
@@ -126,7 +129,7 @@ export class Frames {
     return true;
   }
 
-  _bucket() { this.bucket = { ms: 0, lost: 0 }; this.bad = 0; this.good = 0; }
+  _bucket() { this.bucket = { ms: 0, lost: 0 }; this.bad = 0; this.good = 0; this.heavy = 0; }
 
   // The display's own tick interval: the smallest median of 15 consecutive ticks. (Phones switch between 60 and
   // 120 Hz, so this is only the reference when there is no frame-rate cap.)
@@ -144,7 +147,11 @@ export class Frames {
   // saturation every depth readback blocks for 60-130 ms.
   // Each second of motion is judged: two in a row that lost more than 8 % step the ratio down, six in a row that lost
   // less than 3 % step it up again. A single late frame (a sort, a LoD update) does not count.
-  // At the lowest ratio the frame rate gives way next (display rate, 60, 30), and the splat count last.
+  // At the lowest ratio the frame rate gives way next (display rate, 60, 30), but only when two seconds in a row
+  // lost more than HEAVY_LOSS: then the device shows fewer than three of four frames, most of them late, and an even
+  // lower rate looks steadier. A device that merely dips below the display's rate on a hard stretch (a Pixel 10
+  // without LoD: 47-60 fps) keeps the higher rate, as the owner wants for every preset but the battery saver.
+  // The splat count gives way last.
   _adapt(now, gap) {
     if (!this.adaptive || this.nominal === Infinity) return;
     const interval = this.fps > 0 ? Math.max(1000 / this.fps, this.nominal) : this.nominal, b = this.bucket;
@@ -153,6 +160,7 @@ export class Frames {
     const lost = b.lost / b.ms;
     this.bucket = { ms: 0, lost: 0 };
     if (lost > 0.08) { this.bad++; this.good = 0; } else { this.bad = 0; this.good = lost < 0.03 ? this.good + 1 : 0; }
+    this.heavy = lost > HEAVY_LOSS ? this.heavy + 1 : 0;
     const i = STEPS.findLastIndex((v) => v <= this.moveRatio);
     if (this.bad >= 2) {
       this.bad = 0;
@@ -161,7 +169,7 @@ export class Frames {
       if (i > 0 && STEPS[i - 1] >= this.caps.min) this.moveRatio = STEPS[i - 1];
       // The lower cap stays for the session: trying the higher rate again would bring the stutter back each time.
       // The ratios that failed at the higher rate get a fresh chance.
-      else if (cap && !this.fpsFixed) { this.fps = cap; this.failed.clear(); }
+      else if (cap && !this.fpsFixed) { if (this.heavy >= 2) { this.fps = cap; this.failed.clear(); this.heavy = 0; } }
       // At the lowest resolution and 30 fps the per-splat work is what is left: draw fewer splats. This is not undone
       // either, because every change of the target costs a LoD pass and a sort.
       else if (this.caps.shrink) this.spark.lodSplatCount = Math.max(2e5, 0.75 * (this.spark.lodSplatCount ?? this.spark.defaultSplatTarget()));

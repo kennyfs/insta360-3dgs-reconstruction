@@ -68,9 +68,9 @@ import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12022122";
 import { FlyControls } from "./fly.js?v=12022122";
 import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12030210";
-import { Frames, QUALITIES, saveQuality } from "./frames.js?v=12030210";
+import { Frames, QUALITIES, saveQuality } from "./frames.js?v=12030158";
 import { Perf } from "./perf.js?v=12030210";
-const BUILD = "12030210"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
+const BUILD = "12030158"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -176,8 +176,15 @@ function step(d) {
 // Level of detail (Spark's own LoD; ?lod=0 off, ?lod=1 on, ?lod=quality slower build, better merge): each part gets an
 // LoD tree built in Spark's worker when it loads, and Spark draws at most a target number of splats per frame, merging
 // distant ones (its targets: 1.5M iPhone, 1M Android, 2.5M desktop; the quality preset in frames.js may lower them and
-// ?lodn= in millions overrides both). Default: on.
-const LOD = (() => { const v = params.get("lod"); return v === "0" ? undefined : v === "quality" ? "quality" : true; })();
+// ?lodn= in millions overrides both).
+// Default: on, except on a touch device for a scene of at most LOD_FREE_SPLATS splats. LoD exists to bound the splats
+// drawn per frame, and such a scene is within what a phone draws anyway; there Spark's LoD path only costs. Measured
+// on a Pixel 10 flying through a 0.75M scene: with LoD (0.40M drawn, 30 fps) 6.4 W and +2.8 degC of skin temperature in
+// 80 s, without it (all 0.75M drawn, 55 fps falling to 30) 3.4-3.7 W and +0.5 degC; at equal pixels and no cap, 34 fps
+// with LoD against 55 without. One 0.93M part of a larger scene behaves the same (3.8 W at 30 fps).
+const LOD_FREE_SPLATS = 1e6;
+const sceneSplats = (c) => (c.parts?.every((q) => q.n > 0) ? c.parts.reduce((a, q) => a + q.n, 0) : Infinity); // unknown counts: assume large
+const lodFor = (c) => { const v = params.get("lod"); return v === "0" ? undefined : v === "quality" ? "quality" : v !== null ? true : touch && sceneSplats(c) <= LOD_FREE_SPLATS ? undefined : true; };
 const BUDGET = (() => { const q = parseFloat(params.get("budget")); return q > 0 ? q * 1e6 : q === 0 || !touch ? Infinity : 2e6; })();
 const partDist = (p) => (p.box ? p.box.distanceToPoint(camera.position) : 0);
 const loadedSplats = () => parts.reduce((a, p) => a + (p.state === 2 ? p.n : 0), 0);
@@ -194,7 +201,7 @@ function showProgress() {
 function startPart(p) {
   const gen = loadGen, c = cur;
   p.state = 1; p.got = 0;
-  const m = new SplatMesh({ url: p.url, lod: LOD, onProgress: (e) => { if (gen !== loadGen) return; p.got = e.loaded; p.tot = e.lengthComputable ? e.total : 0; showProgress(); } });
+  const m = new SplatMesh({ url: p.url, lod: lodFor(c), onProgress: (e) => { if (gen !== loadGen) return; p.got = e.loaded; p.tot = e.lengthComputable ? e.total : 0; showProgress(); } });
   m.quaternion.fromArray(c.quat); m.position.fromArray(c.pos);
   p.mesh = m;
   return m.initialized.then(() => {
@@ -255,7 +262,7 @@ async function load(i) {
   manageParts();
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
-window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { budget: BUDGET, lod: LOD ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
+window.viewerDebug = (pos) => (pos && camera.position.fromArray(pos), { budget: BUDGET, lod: (cur && lodFor(cur)) ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
 
 metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
 for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
