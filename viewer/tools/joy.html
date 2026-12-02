@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script></head>
+<body style="margin:0"><canvas id="c" style="width:100vw;height:100vh;display:block;touch-action:none"></canvas>
+<script type="module">
+import * as THREE from "three";
+import { Joysticks } from "./joystick.js";
+const cam = new THREE.PerspectiveCamera(75, 2, 0.1, 100);
+const joy = new Joysticks({ canvas: document.getElementById("c"), getSpeed: () => 1.5 });
+window.step = (n, dt) => { for (let i = 0; i < n; i++) joy.update(cam, dt);
+  const e = new THREE.Euler().setFromQuaternion(cam.quaternion, "YXZ");
+  return `pos ${cam.position.toArray().map((v) => v.toFixed(2))} yaw ${THREE.MathUtils.radToDeg(e.y).toFixed(1)} pitch ${THREE.MathUtils.radToDeg(e.x).toFixed(1)}`; };
+</script></body></html>
