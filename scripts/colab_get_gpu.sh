@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Try to get a Colab GPU session periodically (each attempt <= ~60 s, user rule). On success launch a job.
-# Usage: colab_get_gpu.sh SESSION GPU[,GPU...] MAX_MIN INTERVAL_S colab/JOB.sh [ENV=VAL ...]  (GPUs tried in order each round)
+# Usage: [ONLY_ACCOUNTS="main"] colab_get_gpu.sh SESSION GPU[,GPU...] MAX_MIN INTERVAL_S colab/JOB.sh [ENV=VAL ...]  (GPUs tried in order each round)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); [ -f "$here/../local.env" ] && . "$here/../local.env"
 S=$1; GPU=$2; MAXMIN=$3; IV=$4; JOB=$5; shift 5
+[ -n "${ONLY_ACCOUNTS:-}" ] && COLAB_ACCOUNTS=$ONLY_ACCOUNTS  # local.env sets COLAB_ACCOUNTS; this overrides it per call
 end=$(( $(date +%s) + MAXMIN*60 ))
 while [ "$(date +%s)" -lt "$end" ]; do
   for g in ${GPU//,/ }; do
