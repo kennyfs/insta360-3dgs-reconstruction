@@ -45,7 +45,12 @@ def read_ply(p):
     while not h.endswith(b"end_header\n"): h += f.readline()
     hd = h.decode(); n = int(hd.split("element vertex ")[1].split()[0])
     names = [l.split()[-1] for l in hd.splitlines() if l.startswith("property float")]
-    return hd, names, np.frombuffer(f.read(n * len(names) * 4), np.float32).reshape(n, len(names)).copy()
+    A = np.frombuffer(f.read(n * len(names) * 4), np.float32).reshape(n, len(names))
+    if "nx" in names:  # Spirula PLYs carry unused normals; drop them so the column layout matches gsplat exports
+        keep = [i for i, nm in enumerate(names) if nm not in ("nx", "ny", "nz")]
+        hd = "".join(l + "\n" for l in hd.splitlines() if l not in ("property float nx", "property float ny", "property float nz"))
+        names = [names[i] for i in keep]; A = A[:, keep]
+    return hd, names, A.copy()
 
 cfg = json.load(open(sys.argv[1])); out = sys.argv[2]; os.makedirs(out, exist_ok=True)
 frames, cams, owner_of_cam = [], [], []
