@@ -31,14 +31,15 @@ B=/content/spirula/src/build_vulkan/spirula
   { [ -f $D/outputs/run/run.tar ] || ls -d $D/outputs/run/step-* >/dev/null 2>&1; } && RES="--resume $D/outputs/run" && echo "RESUME from $D/outputs/run"
   NAME=$NAME nohup bash /content/code/colab/sync_run.sh > /content/sync_$NAME.log 2>&1 &
   t=$(date +%s)
-  # Spirula can hang after "Training complete" (sleeping threads, 0% GPU; seen on m0d): stop it 3 min after that line
+  # Spirula keeps running after "Training complete" for its web viewer unless --keep-viewer-alive 0 (seen on m0d);
+  # guard anyway: stop it 3 min after that line
   ( until grep -qs "Training complete" $(ls -t $D/logs/*.log 2>/dev/null | head -1) 2>/dev/null && [ $(( $(date +%s) - t )) -gt 120 ]; do
       sleep 30; pgrep -f -- "--data $D --data-format" >/dev/null || exit 0; done
     sleep 180; pgrep -f -- "--data $D --data-format" >/dev/null && { echo "spirula still running 3 min after Training complete: stopping it"
       pkill -f -- "--data $D --data-format"; } ) &   # this run only: several runs may share the VM
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
      --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
-     --background-transparency-suppression random $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+     --background-transparency-suppression random --disable-viewer --keep-viewer-alive 0 $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
      | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed/'
   echo "TRAIN_RC=${PIPESTATUS[0]} train $(( $(date +%s)-t ))s"
   PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1); echo "PLY=$PLY"
