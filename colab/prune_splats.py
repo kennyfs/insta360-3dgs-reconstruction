@@ -31,6 +31,8 @@ ap.add_argument("out")
 ap.add_argument("--factor", type=int, default=2)
 ap.add_argument("--every", type=int, default=3)
 ap.add_argument("--thr", default="0.25,0.5,1,2,4,8")
+ap.add_argument("--keep_n", default="", help="also keep the top N by importance (max and sum), e.g. 1200000,900000; writes keep_<rank>_<N>.pt")
+ap.add_argument("--no_ply", action="store_true", help="skip pruned_<thr>.ply exports")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 dev = "cuda"
@@ -87,11 +89,22 @@ def psnr_val(keep):
 res = {"N": N, "views_used": len(idx), "base_psnr": psnr_val(torch.ones(N, dtype=torch.bool, device=dev))}
 print("base", res["base_psnr"], flush=True)
 res["thr"] = {}
-for t in [float(x) for x in a.thr.split(",")]:
+if a.keep_n:
+    res["keep_n"] = {}
+    for rank, imp in (("max", imp_max), ("sum", imp_sum)):
+        order = torch.argsort(imp, descending=True)
+        for k in [int(x) for x in a.keep_n.split(",")]:
+            keep = torch.zeros(N, dtype=torch.bool, device=dev); keep[order[:k]] = True
+            p = psnr_val(keep); res["keep_n"][f"{rank}_{k}"] = {"kept": k, "psnr": p}
+            torch.save(keep.cpu(), os.path.join(a.out, f"keep_{rank}_{k}.pt"))
+            print(f"top {k} by {rank}: psnr {p:.3f}", flush=True)
+for t in [float(x) for x in a.thr.split(",") if x]:
     keep = imp_max >= t
     p = psnr_val(keep)
     res["thr"][str(t)] = {"kept": int(keep.sum()), "frac_pruned": float(1 - keep.float().mean()), "psnr": p}
     print(f"thr {t}: keep {int(keep.sum())} ({float(keep.float().mean())*100:.1f}%) psnr {p:.3f}", flush=True)
+    if a.no_ply:
+        continue
     export_splats(means[keep], scales=sp["scales"][keep], quats=sp["quats"][keep], opacities=sp["opacities"][keep],
                   sh0=sp["sh0"][keep], shN=sp["shN"][keep], format="ply", save_to=os.path.join(a.out, f"pruned_{t}.ply"))
 json.dump(res, open(os.path.join(a.out, "prune_eval.json"), "w"), indent=1)

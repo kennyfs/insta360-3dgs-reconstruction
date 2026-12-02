@@ -33,8 +33,9 @@ B=/content/spirula/src/build_vulkan/spirula
   t=$(date +%s)
   # Spirula can hang after "Training complete" (sleeping threads, 0% GPU; seen on m0d): stop it 3 min after that line
   ( until grep -qs "Training complete" $(ls -t $D/logs/*.log 2>/dev/null | head -1) 2>/dev/null && [ $(( $(date +%s) - t )) -gt 120 ]; do
-      sleep 30; pgrep -x spirula >/dev/null || exit 0; done
-    sleep 180; pgrep -x spirula >/dev/null && { echo "spirula still running 3 min after Training complete: stopping it"; pkill -x spirula; } ) &
+      sleep 30; pgrep -f -- "--data $D --data-format" >/dev/null || exit 0; done
+    sleep 180; pgrep -f -- "--data $D --data-format" >/dev/null && { echo "spirula still running 3 min after Training complete: stopping it"
+      pkill -f -- "--data $D --data-format"; } ) &   # this run only: several runs may share the VM
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
      --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
      --background-transparency-suppression random $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
