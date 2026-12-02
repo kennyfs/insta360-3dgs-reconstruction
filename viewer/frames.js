@@ -11,7 +11,7 @@
 //   Reading right after a frame was submitted blocks the main thread until the GPU has finished that frame; at the
 //   start of a tick the previous frame is normally done.
 // Quality presets (?q=perf|default|high, the panel's selector) choose the numbers; ?fps=, ?pr=, ?lodn=, ?sortms= override
-// single values and ?always=1 restores rendering every tick, for comparisons.
+// single values and ?always=1 restores rendering every tick, for comparisons. ?lodms= sets the LoD interval.
 import * as THREE from "three";
 
 const STILL_MS = 250;      // the camera counts as still after this long without a change
@@ -21,19 +21,22 @@ const PRESETS = {
   // fps: cap while moving (0 = none). min..move: range of the pixel ratio while moving; it starts at `start` and adapts.
   // still: pixel ratio of the frame that stays. side: cap of the canvas' short side in pixels.
   // lod: Spark's LoD splat target in millions (null = Spark's default for the device). shrink: at the lowest ratio the
-  // target may be lowered as well. sortMs: shortest time between sorts.
+  // target may be lowered as well. sortMs: shortest time between sorts. lodMs: shortest time between LoD passes
+  // while moving.
   // The touch numbers come from a Pixel 10 (PowerVR GPU, ~21 ms per million splats + ~14 ms per megapixel per frame):
   // 30 fps with a frame cost near 15 ms is even, and anything that saturates the GPU stutters (a 60 fps cap did, at
   // every setting that still looked acceptable). ?fps=60 remains available for stronger phones.
+  // Power while moving follows splats x frames per second, not pixels: 5.3 W at 0.4-0.5M splats and 30 fps, 3.5 W at
+  // 0.2M, 3.2 W at 15 fps (1.05 W idle), and the same 5.4-5.8 W at four times the pixels. Hence the low LoD targets.
   touch: {
-    perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1.5, side: 1080, lod: 0.4, shrink: true, sortMs: 200 },
-    default: { fps: 30, min: 0.75, start: 1, move: 1.5, still: 2, side: 1080, lod: 0.5, shrink: true, sortMs: 150 },
-    high:    { fps: 30, min: 1, start: 1.5, move: 2, still: 3, side: 1440, lod: null, shrink: false, sortMs: 100 },
+    perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1.5, side: 1080, lod: 0.25, shrink: true, sortMs: 200, lodMs: 1000 },
+    default: { fps: 30, min: 0.75, start: 1, move: 1.5, still: 2, side: 1080, lod: 0.4, shrink: true, sortMs: 150, lodMs: 700 },
+    high:    { fps: 30, min: 1, start: 1.5, move: 2, still: 3, side: 1440, lod: null, shrink: false, sortMs: 100, lodMs: 500 },
   },
   desktop: {
-    perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1, side: 1440, lod: 1.0, shrink: true, sortMs: 100 },
-    default: { fps: 60, min: 0.75, start: 2, move: 2, still: 2, side: 2160, lod: null, shrink: false, sortMs: 0 },
-    high:    { fps: 0, min: 1, start: 2, move: 2, still: 2, side: 4320, lod: null, shrink: false, sortMs: 0 },
+    perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1, side: 1440, lod: 1.0, shrink: true, sortMs: 100, lodMs: 300 },
+    default: { fps: 60, min: 0.75, start: 2, move: 2, still: 2, side: 2160, lod: null, shrink: false, sortMs: 0, lodMs: 0 },
+    high:    { fps: 0, min: 1, start: 2, move: 2, still: 2, side: 4320, lod: null, shrink: false, sortMs: 0, lodMs: 0 },
   },
 };
 export const QUALITIES = ["perf", "default", "high"];
@@ -52,7 +55,7 @@ export class Frames {
     this.always = params.get("always") === "1";
     this.lodDefault = spark.lodSplatCount;        // undefined: Spark picks its device default
     this.pos = new THREE.Vector3(); this.quat = new THREE.Quaternion(); this.proj = new THREE.Matrix4();
-    this.invalid = true; this.lastMove = -1e9; this.lastRender = -1e9; this.ratio = 0; this.moving = false;
+    this.invalid = true; this.lastMove = -1e9; this.lastRender = -1e9; this.lastLod = -1e9; this.ratio = 0; this.moving = false;
     this.lastTick = 0; this.nominal = Infinity; this.dts = [];
     this.readbacks = [];
     if (params.get("rb") !== "0") this._deferReadback();
@@ -70,6 +73,7 @@ export class Frames {
     const lodn = num("lodn");
     this.spark.lodSplatCount = lodn ? lodn * 1e6 : p.lod ? p.lod * 1e6 : this.lodDefault;
     this.spark.minSortIntervalMs = num("sortms") ?? p.sortMs;
+    this.lodMs = num("lodms") ?? p.lodMs;
     this.invalidate();
   }
 
@@ -106,10 +110,16 @@ export class Frames {
       this.ratio = ratio;
       this.renderer.setPixelRatio(ratio);
       // Spark's LoD picks splats by their size in pixels. Tie that to the still resolution, so that changing the
-      // resolution with the motion does not change the splat set (each change costs a full sort).
+      // resolution with the motion does not change the splat set (each change costs a full sort). Spark reads the
+      // canvas size after its LoD step, so it has to learn the new size here, together with the new scale.
       spark.lodRenderScale = ratio / this._ratioFor(this.caps.still);
+      this.renderer.getDrawingBufferSize(spark.renderSize);
     }
     if (wasMoving && this.moving) this._adapt(now, now - this.lastRender);
+    // Spark starts a LoD pass from every rendered frame whose view moved, and on a phone one pass keeps a worker
+    // thread busy for 0.2-0.4 s: while moving that is a CPU core at 90 %. Let it start one only every lodMs.
+    spark.enableDriveLod = !this.moving || now - this.lastLod >= this.lodMs;
+    if (spark.enableDriveLod) this.lastLod = now;
     this.pos.copy(cam.position); this.quat.copy(cam.quaternion); this.proj.copy(cam.projectionMatrix);
     this.invalid = false; this.lastRender = now;
     return true;
