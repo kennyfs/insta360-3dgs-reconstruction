@@ -39,10 +39,11 @@ B=/content/spirula/src/build_vulkan/spirula
       pkill -f -- "--data $D --data-format"; } ) &   # this run only: several runs may share the VM
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
      --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
-     --background-transparency-suppression random --disable-viewer --keep-viewer-alive 0 $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+     --background-transparency-suppression random --disable-viewer 1 --keep-viewer-alive 0 $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
      | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed/'
   echo "TRAIN_RC=${PIPESTATUS[0]} train $(( $(date +%s)-t ))s"
   PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1); echo "PLY=$PLY"
+  [ -f "$PLY" ] || { echo "NO_PLY: training failed, skipping post steps"; exit 1; }
   cp $PLY $O/spirula.ply; cp $D/outputs/run/*.json $O/ 2>/dev/null; cp $D/outputs/run/background.webp $O/sky.webp 2>/dev/null
   cd /content/code/colab
   python eval_ply.py $O/spirula.ply $D/holdout.json $D $O/eval_holdout.json --save_dir $O/holdout_cmp
