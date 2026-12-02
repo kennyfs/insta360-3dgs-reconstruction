@@ -129,7 +129,8 @@ PY
   python render_path.py $D $O/ckpt_scene_pruned.pt $O/flythrough.mp4 --view ${PATH_VIEW:-L0D} --frames_dir $O/stills
   python render_path.py $D $O/ckpt_scene_pruned.pt $O/flythrough_offpath.mp4 --view ${PATH_VIEW:-L0D} --offset_m 0.5 --yaw_deg 25 --sub 6
   el render
-  rsync -a --exclude ckpts --exclude 'ckpt_scene*.pt' --exclude 'prune/importance.pt' --exclude 'ply' $O/ $WS:kai/out_$RUN/ && echo PUSHED_WS
+  for i in 1 2 3 4 5; do  # rrsync on the workstation allows one transfer at a time (the status pusher may hold it)
+    rsync -a --exclude ckpts --exclude 'ckpt_scene*.pt' --exclude 'prune/importance.pt' --exclude 'ply' $O/ $WS:kai/out_$RUN/ && { echo PUSHED_WS; break; }; sleep 30; done
   rclone copy $O gk:work/kai/out_$RUN --transfers 8 -q --exclude 'ckpt_scene*.pt' 2>&1 | grep -v client_id; echo PUSHED_DRIVE; el push
 } > $LOG 2>&1
 echo CHAIN_DONE >> $LOG

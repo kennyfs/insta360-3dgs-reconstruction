@@ -13,7 +13,7 @@ while ! grep -q CHAIN_DONE /content/kai_chain_$RUN.log 2>/dev/null; do
     st=$(echo "$P" | grep -oE 'step-?[0-9]+' | grep -oE '[0-9]+' | tail -1); st=${st:-$(date +%H%M)}
     cd /content/kai_code/colab && python eval_ply.py $W/mid.ply $W/holdout_sub.json $D $W/mid_$st.json > $W/mid_$st.log 2>&1
     python3 -c "import json; d=json.load(open('$W/mid_$st.json')); d.pop('frames'); d['ply']='$P'; json.dump(d, open('$W/mid_$st.json','w'))"
-    rsync -a $W/mid_$st.json $WS_SSH:kai/midcheck_${RUN}_$st.json
+    for i in 1 2 3 4 5; do rsync -a $W/mid_$st.json $WS_SSH:kai/midcheck_${RUN}_$st.json && break; sleep 20; done  # rrsync allows one transfer at a time
   fi
   sleep 120
 done

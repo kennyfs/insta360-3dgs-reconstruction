@@ -15,7 +15,7 @@ while true; do
     nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv,noheader
     free -g | sed -n 2p
   } > $F 2>&1
-  rsync -a $F $WS_SSH:kai/status_$RUN.txt
+  for i in 1 2 3; do rsync -a $F $WS_SSH:kai/status_$RUN.txt && break; sleep 15; done
   grep -q CHAIN_DONE /content/kai_chain_$RUN.log 2>/dev/null && break
   sleep $IV
 done
