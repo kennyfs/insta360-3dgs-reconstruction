@@ -5,6 +5,7 @@
 # Env: NAME, PLY_GD (Drive path of the PLY), PART_MAX (1000000). Log: /content/sogply_NAME.log
 NAME=${NAME:?}; O=/content/r_$NAME; S=$O/sog; mkdir -p $S
 WS=${WS_SSH:?WS_SSH missing}
+export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 { export LD_LIBRARY_PATH=/usr/lib64-nvidia:$LD_LIBRARY_PATH XDG_RUNTIME_DIR=/tmp
   command -v node >/dev/null || { curl -fsSL https://deb.nodesource.com/setup_22.x | bash - >/dev/null && apt-get -qq install -y nodejs >/dev/null; }
   ST=/content/st/node_modules/.bin/splat-transform
