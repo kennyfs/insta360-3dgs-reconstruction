@@ -4,7 +4,7 @@
 // - ?bench=LABEL runs a scripted measurement: stand still, fly along the capture route at a fixed speed, stand still
 //   again. The path is a function of time, not of frames, so a slow device covers the same route as a fast one and
 //   runs can be compared. The result goes to POST /bench (viewer/tools/perf_server.py) and to window.viewerBench.
-//   ?bstill= and ?bt= set the seconds of the still and moving phases (defaults 6 and 20).
+//   ?bstill= and ?bt= set the seconds of the still and moving phases (defaults 6 and 20), ?bspeed= the speed in m/s.
 // Ticks and rendered frames are counted separately because the viewer only renders when something changed.
 import * as THREE from "three";
 
@@ -14,7 +14,7 @@ const CSS = `
   border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:6px 8px; max-width:calc(100vw - 24px); overflow:hidden; }
 @media (max-width: 700px) { .perf { right:auto; top:auto; left:12px; bottom:calc(70px + env(safe-area-inset-bottom)); } } /* clear of the panel on a phone */
 `;
-const BENCH_SPEED = 1.5;       // m/s, the viewer's default walking speed
+const BENCH_SPEED = 1.5;       // m/s, the viewer's default walking speed (?bspeed= sets it; the owner tests at 6)
 const LOOK_AHEAD_M = 2;        // the bench camera looks at the point this far ahead on the route
 const SWEEP_DEG = 40;          // and sweeps its yaw this far to each side,
 const SWEEP_PERIOD_S = 8;      // once per this many seconds, so that turning is measured as well as walking
@@ -139,7 +139,7 @@ export class Perf {
   // ---- bench ----
   _initBench(params) {
     const num = (k, d) => { const v = parseFloat(params.get(k)); return v >= 0 ? v : d; };
-    this.bench = { phase: "load", still: num("bstill", 6), move: num("bt", 20), phases: [], series: [], t0: 0, stableSince: 0, lastSplats: -1,
+    this.bench = { phase: "load", still: num("bstill", 6), move: num("bt", 20), speed: num("bspeed", BENCH_SPEED), phases: [], series: [], t0: 0, stableSince: 0, lastSplats: -1,
       win: null, bucket: null, route: null };
     // A phone would dim and lock its screen during a long run; the wake lock needs a secure context (localhost is one).
     navigator.wakeLock?.request("screen").catch(() => {});
@@ -160,7 +160,7 @@ export class Perf {
   }
 
   _benchPose(t) {
-    const b = this.bench, r = b.route, s = BENCH_SPEED * t, cam = this.camera;
+    const b = this.bench, r = b.route, s = b.speed * t, cam = this.camera;
     r.at(s, r.a); r.at(s + LOOK_AHEAD_M, r.b);
     cam.position.copy(r.a);
     const d = r.b.sub(r.a); d.y = 0;

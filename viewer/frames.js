@@ -17,6 +17,9 @@ import * as THREE from "three";
 const STILL_MS = 250;      // the camera counts as still after this long without a change
 const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];      // pixel ratios the moving resolution steps through
 const RETRY_MS = 60000;    // a step that overloaded the device is not tried again for this long
+const HITCH = 3;           // a gap of this many frame intervals is a visible jump in the motion (a stutter)
+const HITCH_SECONDS = 2;   // seconds with a stutter, among the last HITCH_WINDOW seconds of motion, that lower the cap
+const HITCH_WINDOW = 5;
 const HEAVY_LOSS = 0.25;   // share of the moving time lost to late frames above which a lower frame-rate cap is the better picture
 const PRESETS = {
   // fps: cap while moving (0 = the display's refresh rate). min..move: range of the pixel ratio while moving; it starts at `start` and adapts.
@@ -129,7 +132,7 @@ export class Frames {
     return true;
   }
 
-  _bucket() { this.bucket = { ms: 0, lost: 0 }; this.bad = 0; this.good = 0; this.heavy = 0; }
+  _bucket() { this.bucket = { ms: 0, lost: 0 }; this.bad = 0; this.good = 0; this.heavy = 0; this.hitches = []; }
 
   // The display's own tick interval: the smallest median of 15 consecutive ticks. (Phones switch between 60 and
   // 120 Hz, so this is only the reference when there is no frame-rate cap.)
@@ -152,20 +155,31 @@ export class Frames {
   // lower rate looks steadier. A device that merely dips below the display's rate on a hard stretch (a Pixel 10
   // without LoD: 47-60 fps) keeps the higher rate, as the owner wants for every preset but the battery saver.
   // The splat count gives way last.
+  // Stutter lowers the cap at once, whatever the resolution: blur while moving is acceptable, uneven motion is not
+  // (the owner's rule). A stutter is a gap of HITCH intervals; two seconds with one among the last five lower the cap
+  // a step (display rate, 60, 30). Measured on a Pixel 10 at the display rate: 56 fps, but p99 77 ms and gaps to
+  // 110 ms from Spark's sort and depth readback, which a lower resolution does not remove; capped at 30 fps the same
+  // scene ran with p99 26-36 ms. A lower cap also leaves room for a higher resolution again.
   _adapt(now, gap) {
     if (!this.adaptive || this.nominal === Infinity) return;
     const interval = this.fps > 0 ? Math.max(1000 / this.fps, this.nominal) : this.nominal, b = this.bucket;
     b.ms += gap; if (gap > 1.5 * interval) b.lost += gap - interval;
+    if (gap > HITCH * interval) b.hitch = true;
     if (b.ms < 1000) return;
     const lost = b.lost / b.ms;
     this.bucket = { ms: 0, lost: 0 };
+    this.hitches.push(!!b.hitch); if (this.hitches.length > HITCH_WINDOW) this.hitches.shift();
+    const rate = 1000 / interval, cap = rate > 66 ? 60 : rate > 33 ? 30 : 0;
+    if (cap && !this.fpsFixed && this.hitches.filter(Boolean).length >= HITCH_SECONDS) {
+      this.fps = cap; this.failed.clear(); this.hitches = []; this.bad = 0; this.good = 0; this.heavy = 0;
+      return;
+    }
     if (lost > 0.08) { this.bad++; this.good = 0; } else { this.bad = 0; this.good = lost < 0.03 ? this.good + 1 : 0; }
     this.heavy = lost > HEAVY_LOSS ? this.heavy + 1 : 0;
     const i = STEPS.findLastIndex((v) => v <= this.moveRatio);
     if (this.bad >= 2) {
       this.bad = 0;
       this.failed.set(this.moveRatio, now);
-      const rate = 1000 / interval, cap = rate > 66 ? 60 : rate > 33 ? 30 : 0;
       if (i > 0 && STEPS[i - 1] >= this.caps.min) this.moveRatio = STEPS[i - 1];
       // The lower cap stays for the session: trying the higher rate again would bring the stutter back each time.
       // The ratios that failed at the higher rate get a fresh chance.
