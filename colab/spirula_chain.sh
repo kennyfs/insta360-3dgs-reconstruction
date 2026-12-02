@@ -31,6 +31,10 @@ B=/content/spirula/src/build_vulkan/spirula
   { [ -f $D/outputs/run/run.tar ] || ls -d $D/outputs/run/step-* >/dev/null 2>&1; } && RES="--resume $D/outputs/run" && echo "RESUME from $D/outputs/run"
   NAME=$NAME nohup bash /content/code/colab/sync_run.sh > /content/sync_$NAME.log 2>&1 &
   t=$(date +%s)
+  # Spirula can hang after "Training complete" (sleeping threads, 0% GPU; seen on m0d): stop it 3 min after that line
+  ( until grep -qs "Training complete" $(ls -t $D/logs/*.log 2>/dev/null | head -1) 2>/dev/null && [ $(( $(date +%s) - t )) -gt 120 ]; do
+      sleep 30; pgrep -x spirula >/dev/null || exit 0; done
+    sleep 180; pgrep -x spirula >/dev/null && { echo "spirula still running 3 min after Training complete: stopping it"; pkill -x spirula; } ) &
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
      --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
      --background-transparency-suppression random $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
