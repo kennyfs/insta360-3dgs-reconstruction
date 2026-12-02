@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Kaigake one-shot job on a Colab L4: pull data from Drive -> train (official gsplat MCMC + visible_adam) ->
 # floater pruning -> fly-through renders -> push results to the workstation (rrsync) and Drive.
-# TRAINER=spirula: Spirula Studio at full resolution instead of gsplat (STEPS, CAP, SP_EXTRA; CMP_RUN=v3 also evaluates that
+# TRAINER=spirula: Spirula Studio at full resolution instead of gsplat (STEPS, CAP, SP_EXTRA; one Spirula step covers
+#      about views/800 images (--max-batch-per-epoch 800), so size STEPS by dataset passes: 800 steps = 1 pass; CMP_RUN=v3 also evaluates that
 #      run's pruned PLY on the same holdout), then the same post steps from its PLY via ply_to_ckpt.py.
 # Densified data: ADD_VIEWS="a.tar b.tar" (Drive work/kai/ or $WS:kai/) with images/<VIEW>/... of added frames. Continue from a Drive checkpoint:
 #      INIT_DRIVE=work/kai/out_<tag>/ckpts/ckpt_<step>_rank0.pt; train_<tag>/xform.json (the old run's training transform)
@@ -63,7 +64,7 @@ LOG=/content/kai_chain_$RUN.log
     $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
        --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
        --background-transparency-suppression random ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
-       | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed|emory/' > /content/kai_train_$RUN.log
+       | awk 'NR%20==1 || /rror|nan|NaN|aved|xport|one|ailed|emory/ {print; fflush()}' > /content/kai_train_$RUN.log
     echo "TRAIN_RC=${PIPESTATUS[0]}"; tail -3 /content/kai_train_$RUN.log; el train
     PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1)
     cp $PLY $O/spirula.ply; cp $D/outputs/run/*.json $O/ 2>/dev/null
