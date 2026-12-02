@@ -35,8 +35,9 @@ ap.add_argument("--prune", type=float, default=0.005)
 ap.add_argument("--prune_every", type=int, default=3000)
 ap.add_argument("--eval_every", type=int, default=10000)
 ap.add_argument("--workers", type=int, default=10)
-ap.add_argument("--zones", type=int, default=1, help="exterior views may not change Gaussians that interior cameras saw "
-                "from closer, and ignore pixels that look into the building (see ZONE below)")
+ap.add_argument("--zones", type=int, default=1, help="exterior views ignore pixels that look into the building (see ZONE)")
+ap.add_argument("--freeze", type=int, default=0, help="also give exterior views no gradient on interior Gaussians (this also "
+                "stops their sky loss from clearing interior parts' floaters just outside the windows, hence off)")
 ap.add_argument("--init_ply", default="", help="start from this merged-frame PLY instead of the parts")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
@@ -58,8 +59,8 @@ else:
     drop = np.zeros(N, bool)
     # ZONE: glass looks dark from outside and bright from inside, which no set of Gaussians can show. Exterior views would
     # keep dark blobs inside the corridors, so a Gaussian that an interior part saw (not behind its surfaces), from closer
-    # than any exterior camera did, belongs to the interior: exterior views get no gradient on it and leave out pixels
-    # that look mostly at such Gaussians.
+    # than any exterior camera did, belongs to the interior, and exterior views leave out pixels that look mostly at such
+    # Gaussians (their sky loss still applies everywhere).
     zone0 = np.zeros(N, bool)
     if a.zones:
         S = torch.load(os.path.join(a.stats, "stats.pt")); assert S["n_k"] == n_k
@@ -231,7 +232,7 @@ for step in range(1, a.steps + 1):
     keep, skym = split_mask(m, gt, not P[k].get("exterior"))
     bg = torch.rand(3, device=dev)
     ext = bool(P[k].get("exterior")) and bool(ZONE.any())
-    pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale, frozen=ZONE if ext else None)
+    pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale, frozen=ZONE if ext and a.freeze else None)
     if ext:  # leave out pixels that look into the building
         with torch.no_grad():
             fx, fy, cx, cy = (v / a.scale for v in Kp)
