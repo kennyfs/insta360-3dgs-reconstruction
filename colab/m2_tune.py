@@ -221,7 +221,10 @@ def save(name):
     return X
 
 
-hist = {"alone": evaluate("alone", alone=not a.init_ply), "start": evaluate("start")}
+hist = {"alone": evaluate("alone", alone=not a.init_ply)} if a.steps else {}
+hist["start"] = evaluate("start")
+if a.steps == 0:  # evaluate a start only
+    json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1); sys.exit(0)
 t0 = time.time(); run = {"l1": 0.0, "sky": 0.0, "n": 0}
 for step in range(1, a.steps + 1):
     fr = step / a.steps
