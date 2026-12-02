@@ -16,7 +16,6 @@ import os
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-CODE_FILES = {"index.html", "joystick.js", "fly.js", "i18n.js", "perf.js"}
 
 
 def main():
@@ -32,7 +31,8 @@ def main():
     class Handler(SimpleHTTPRequestHandler):
         def translate_path(self, path):
             rel = path.split("?", 1)[0].split("#", 1)[0].lstrip("/") or "index.html"
-            root = code if rel in CODE_FILES else data
+            # A top-level file that exists in the code folder (index.html, the modules) wins over the served copy.
+            root = code if "/" not in rel and os.path.isfile(os.path.join(code, rel)) else data
             full = os.path.normpath(os.path.join(root, rel))
             return full if full.startswith(root + os.sep) else os.path.join(root, "not-found")
 

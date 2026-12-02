@@ -12,6 +12,7 @@ const CSS = `
 .perf { position:fixed; right:12px; top:60px; z-index:12; pointer-events:none; white-space:pre; text-align:left;
   font:11px/1.35 ui-monospace,Menlo,Consolas,monospace; color:#d8f5c0; background:rgba(10,12,10,.72);
   border:1px solid rgba(255,255,255,.14); border-radius:8px; padding:6px 8px; max-width:calc(100vw - 24px); overflow:hidden; }
+@media (max-width: 700px) { .perf { right:auto; top:auto; left:12px; bottom:calc(70px + env(safe-area-inset-bottom)); } } /* clear of the panel on a phone */
 `;
 const BENCH_SPEED = 1.5;       // m/s, the viewer's default walking speed
 const LOOK_AHEAD_M = 2;        // the bench camera looks at the point this far ahead on the route
@@ -26,19 +27,21 @@ const r1 = (v) => Math.round(v * 10) / 10;
 // Statistics of one stretch of time (a bench phase, a series bucket, or the overlay's last half second).
 class Window {
   constructor() { this.reset(performance.now()); }
-  reset(now) { this.t0 = now; this.ticks = 0; this.renders = 0; this.dts = []; this.cpu = []; this.gpu = []; this.splats = []; }
+  reset(now) { this.t0 = now; this.ticks = 0; this.renders = 0; this.dts = []; this.cpu = []; this.gpu = []; this.splats = []; this.mpx = []; this.steps = {}; }
+  step(name, ms) { const s = (this.steps[name] ??= { n: 0, ms: 0, max: 0 }); s.n++; s.ms += ms; s.max = Math.max(s.max, ms); }
   summary(now) {
     const dur = Math.max(1e-3, (now - this.t0) / 1000), d = [...this.dts].sort((a, b) => a - b);
     return { dur: r1(dur), tickFps: r1(this.ticks / dur), renderFps: r1(this.renders / dur),
       dtP50: r1(pct(d, 0.5)), dtP95: r1(pct(d, 0.95)), dtP99: r1(pct(d, 0.99)), dtMax: r1(d[d.length - 1] ?? 0),
       cpuMs: r1(mean(this.cpu)), gpuMs: this.gpu.length ? r1(mean(this.gpu)) : null, gpuN: this.gpu.length,
-      splats: Math.round(mean(this.splats)) };
+      splats: Math.round(mean(this.splats)), mpx: +mean(this.mpx).toFixed(2),
+      steps: Object.fromEntries(Object.entries(this.steps).map(([k, v]) => [k, { n: v.n, avg: r1(v.ms / v.n), max: r1(v.max) }])) };
   }
 }
 
 export class Perf {
-  constructor({ renderer, spark, camera, params, build, getParts, getMeta }) {
-    Object.assign(this, { renderer, spark, camera, build, getParts, getMeta });
+  constructor({ renderer, spark, camera, params, frames, build, getParts, getMeta }) {
+    Object.assign(this, { renderer, spark, camera, frames, build, getParts, getMeta });
     this.debug = params.get("debug") === "1";
     this.benchLabel = params.get("bench");
     this.query = params.toString();
@@ -51,6 +54,7 @@ export class Perf {
     this.gpuName = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : "";
     // ?sp=name:value,... sets numeric SparkRenderer properties (maxStdDev, coneFoveate, ...) for tuning runs.
     for (const kv of (params.get("sp") ?? "").split(",")) { const [k, v] = kv.split(":"); if (k && k in spark && isFinite(+v)) spark[k] = +v; }
+    if (this.debug || this.benchLabel) this._instrumentSpark();
     if (this.debug) this._initOverlay();
     if (this.benchLabel) this._initBench(params);
   }
@@ -72,8 +76,8 @@ export class Perf {
     if (ext && !this.activeQuery && this.pending.length < 8) { q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); this.activeQuery = q; }
     this.renderer.render(scene, camera);
     if (q) { gl.endQuery(ext.TIME_ELAPSED_EXT); this.activeQuery = null; this.pending.push(q); }
-    const cpu = performance.now() - this.tickStart, n = this.spark.activeSplats;
-    for (const w of this.windows) { w.renders++; w.cpu.push(cpu); w.splats.push(n); }
+    const cpu = performance.now() - this.tickStart, n = this.spark.activeSplats, c = this.renderer.domElement, mpx = (c.width * c.height) / 1e6;
+    for (const w of this.windows) { w.renders++; w.cpu.push(cpu); w.splats.push(n); w.mpx.push(mpx); }
   }
 
   _pollQueries() {
@@ -86,11 +90,25 @@ export class Perf {
     }
   }
 
+  // Times Spark's asynchronous steps (none of them runs inside our tick) and the main thread's long tasks, to tell
+  // which of them a stutter belongs to. "generate" rewrites every splat for a new view, "readback" fetches their depths
+  // from the GPU, "sort" orders them in a worker, and "lod" picks the splats to draw for the current position.
+  _instrumentSpark() {
+    const spark = this.spark, note = (name, ms) => { for (const w of this.windows) w.step(name, ms); };
+    const timed = (name, obj, key) => { const f = obj[key]; obj[key] = async function (...a) { const t = performance.now(); try { return await f.apply(this, a); } finally { note(name, performance.now() - t); } }; };
+    timed("readback", spark, "readbackDepth"); timed("lod", spark, "updateLodInstances");
+    const drive = spark.driveSort;
+    spark.driveSort = async function (...a) { const was = this.sorting, t = performance.now(); try { return await drive.apply(this, a); } finally { if (!was && performance.now() - t > 1) note("sort", performance.now() - t); } };
+    const upd = spark.updateInternal;
+    spark.updateInternal = function (...a) { const cur = this.current, t = performance.now(), p = upd.apply(this, a); if (this.current !== cur) note("generate", performance.now() - t); return p; };
+    try { new PerformanceObserver((l) => { for (const e of l.getEntries()) note("longtask", e.duration); }).observe({ type: "longtask" }); } catch { /* not supported */ }
+  }
+
   _addWindow() { const w = new Window(); this.windows.push(w); return w; }
 
   info() {
     const c = this.renderer.domElement, parts = this.getParts();
-    return { build: this.build, dpr: r1(devicePixelRatio), pixelRatio: +this.renderer.getPixelRatio().toFixed(3), canvas: [c.width, c.height],
+    return { build: this.build, quality: this.frames.quality, fpsCap: this.frames.fps, sortMs: this.spark.minSortIntervalMs, traverseMs: r1(this.spark.lastTraverseTime), moveRatio: this.frames.moveRatio, nominalMs: r1(this.frames.nominal), dpr: r1(devicePixelRatio), pixelRatio: +this.renderer.getPixelRatio().toFixed(3), canvas: [c.width, c.height],
       css: [innerWidth, innerHeight], loaded: parts.reduce((a, p) => a + (p.state === 2 ? p.n : 0), 0),
       parts: parts.map((p) => p.state).join(""), lodTarget: (this.spark.lodSplatCount ?? this.spark.defaultSplatTarget()) * this.spark.lodSplatScale };
   }
@@ -106,12 +124,14 @@ export class Perf {
     this.overlayWin.reset(now);
     const M = (n) => `${(n / 1e6).toFixed(2)}M`;
     this.overlay.textContent = [
-      `build ${i.build}${this.bench ? `  bench ${this.bench.phase}` : ""}`,
+      `build ${i.build}  q ${i.quality}${this.bench ? `  bench ${this.bench.phase}` : ""}`,
       `tick ${s.tickFps.toFixed(0)}/s  render ${s.renderFps.toFixed(0)}/s`,
       `dt ${s.dtP50} ms  p95 ${s.dtP95}  max ${s.dtMax}`,
       `cpu ${s.cpuMs} ms  gpu ${s.gpuMs ?? "n/a"} ms`,
       `splats ${M(this.spark.activeSplats)} / ${M(i.loaded)}  (LoD ${M(i.lodTarget)})`,
+      ...Object.entries(s.steps).map(([k, v]) => `${k.padEnd(8)} ${String(v.n * 2).padStart(3)}/s  ${v.avg} ms  max ${v.max}`),
       `canvas ${i.canvas[0]}x${i.canvas[1]}  ratio ${i.pixelRatio} (dpr ${i.dpr})`,
+      `moving: ratio ${this.frames.moveRatio}  cap ${i.fpsCap || "-"} fps`,
       `parts ${i.parts}`,
     ].join("\n");
   }
@@ -150,9 +170,9 @@ export class Perf {
 
   _benchNext(now, phase) {
     const b = this.bench;
-    if (b.win) { b.phases.push({ name: b.phase, ...b.win.summary(now) }); b.win.reset(now); }
+    if (b.win) { b.phases.push({ name: b.phase, wall: b.wall, ...b.win.summary(now) }); b.win.reset(now); }
     else { b.win = this._addWindow(); b.bucket = this._addWindow(); b.runStart = now; }
-    b.phase = phase; b.t0 = now;
+    b.phase = phase; b.t0 = now; b.wall = Date.now(); // wall-clock start, to line the phase up with nvidia-smi or adb logs
   }
 
   _benchTick(now) {

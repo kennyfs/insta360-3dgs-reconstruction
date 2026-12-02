@@ -50,6 +50,7 @@
     <button id="reset" title="回到起點 (0)">起點</button>
   </div>
   <div class="row"><label for="speed" id="speedl">速度</label><input id="speed" type="range" min="0.3" max="6" step="0.1" value="1.5"><span id="speedv">1.5 m/s</span></div>
+  <div class="row"><label for="quality" id="qualityl">畫質</label><select id="quality"></select></div>
   <div id="help">
     點一下畫面鎖定滑鼠、移動滑鼠轉向，<kbd>Esc</kbd> 解除<br>
     <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 前左後右　<kbd>Space</kbd> 上　<kbd>Shift</kbd> 下　<kbd>Ctrl</kbd> 或連按兩下 <kbd>W</kbd> 加速<br>
@@ -66,14 +67,15 @@ import * as THREE from "three";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12022122";
 import { FlyControls } from "./fly.js?v=12022122";
-import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12022122";
-import { Perf } from "./perf.js?v=12030010";
-const BUILD = "12030010"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
+import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12030100";
+import { Frames, QUALITIES, saveQuality } from "./frames.js?v=12030100";
+import { Perf } from "./perf.js?v=12030100";
+const BUILD = "12030100"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const renderer = new THREE.WebGLRenderer({ antialias: false });
-{ const q = parseFloat(params.get("pr")); renderer.setPixelRatio(q > 0 ? q : Math.min(window.devicePixelRatio, 2)); } // ?pr= forces the pixel ratio (tuning)
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // until the first frame; frames.js then sets it from the quality preset
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -88,6 +90,7 @@ let speed = 1.5; // m/s
 // touch devices (or ?joy=1): floating move stick on the left half, up/down buttons bottom right, drag the view on the right half,
 // pinch to move forward/back (joystick.js). Desktop: Minecraft-style flight (fly.js).
 const touch = shouldShowJoysticks();
+const frames = new Frames({ renderer, spark, camera, params, touch }); // when to render, at which resolution, quality presets
 const joy = touch ? new Joysticks({ canvas: renderer.domElement, getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
 // the page must never zoom (pinch is a camera gesture): Safari ignores user-scalable=no, so also block its gesture
 // events and multi-finger touchmove defaults
@@ -119,6 +122,7 @@ function applyLang() {
   document.querySelector("#hud h1").textContent = L.title;
   for (const [id, k, tip] of [["prev", "prev", "prevTip"], ["next", "next", "nextTip"], ["reset", "reset", "resetTip"]]) { $(id).textContent = L[k]; $(id).title = L[tip]; }
   $("toggle").title = L.toggleTip; $("lang").title = L.lang; $("speedl").textContent = L.speed;
+  $("qualityl").textContent = L.quality; for (const o of $("quality").options) o.textContent = L.qualities[o.value];
   $("help").innerHTML = touch ? L.helpTouch : L.helpDesktop;
   $("lockhint").innerHTML = touch ? L.fsHint : L.lockhint; $("about").innerHTML = L.about;
   joy?.setLabels(L.joyMove, L.joyLook);
@@ -128,6 +132,10 @@ function applyLang() {
 for (const [k, v] of Object.entries(LANGS)) $("lang").add(new Option(v, k));
 $("lang").value = lang;
 $("lang").onchange = () => { lang = $("lang").value; saveLang(lang); applyLang(); $("lang").blur(); };
+// Quality: battery saver / standard / high (frames.js). ?q=perf|default|high > saved choice > standard.
+for (const q of QUALITIES) $("quality").add(new Option(q, q));
+$("quality").value = frames.quality;
+$("quality").onchange = () => { frames.setQuality($("quality").value); saveQuality(frames.quality); $("quality").blur(); };
 function setSpeed(v) { speed = Math.min(6, Math.max(0.3, v)); 
   $("speed").value = speed; $("speedv").textContent = `${speed.toFixed(1)} m/s`; }
 // wheel = zoom (field of view); the mouse turns proportionally slower when zoomed in. Middle click resets.
@@ -137,7 +145,9 @@ renderer.domElement.addEventListener("wheel", (e) => { e.preventDefault(); setFo
 renderer.domElement.addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); setFov(FOV0); } });
 for (const b of document.querySelectorAll("#hud button, #toggle")) b.addEventListener("click", () => b.blur()); // keep Space for flying
 $("toggle").onclick = () => $("hud").classList.toggle("hidden");
-addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+if (params.get("hud") === "0") $("hud").classList.add("hidden"); // ?hud=0 starts with the panel hidden
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); frames.invalidate(); });
+document.addEventListener("visibilitychange", () => frames.invalidate()); // the browser may have dropped the canvas content while hidden
 
 let metas = [], cur = null, parts = [], loadGen = 0, wp = 0;
 
@@ -163,9 +173,9 @@ function step(d) {
 // (d_far >= 1.5 * d_new + 5 m). That margin keeps two parts at similar distances from swapping back and forth.
 // Level of detail (Spark's own LoD; ?lod=0 off, ?lod=1 on, ?lod=quality slower build, better merge): each part gets an
 // LoD tree built in Spark's worker when it loads, and Spark draws at most a target number of splats per frame, merging
-// distant ones (its targets: 1.5M iPhone, 1M Android, 2.5M desktop; ?lodn= in millions overrides). Default: on.
+// distant ones (its targets: 1.5M iPhone, 1M Android, 2.5M desktop; the quality preset in frames.js may lower them and
+// ?lodn= in millions overrides both). Default: on.
 const LOD = (() => { const v = params.get("lod"); return v === "0" ? undefined : v === "quality" ? "quality" : true; })();
-{ const q = parseFloat(params.get("lodn")); if (q > 0) spark.lodSplatCount = q * 1e6; }
 const BUDGET = (() => { const q = parseFloat(params.get("budget")); return q > 0 ? q * 1e6 : q === 0 || !touch ? Infinity : 2e6; })();
 const partDist = (p) => (p.box ? p.box.distanceToPoint(camera.position) : 0);
 const loadedSplats = () => parts.reduce((a, p) => a + (p.state === 2 ? p.n : 0), 0);
@@ -187,7 +197,7 @@ function startPart(p) {
   p.mesh = m;
   return m.initialized.then(() => {
     if (gen !== loadGen || p.mesh !== m) { m.dispose?.(); return; }
-    scene.add(m); p.state = 2; p.n = p.n || m.packedSplats?.numSplats || m.extSplats?.numSplats || m.numSplats || 0;
+    scene.add(m); frames.invalidate(); p.state = 2; p.n = p.n || m.packedSplats?.numSplats || m.extSplats?.numSplats || m.numSplats || 0;
     $("load").classList.add("hidden"); showProgress(); manageParts();
   }, (e) => { console.error("part failed", p.url, e); if (gen === loadGen) { p.state = 3; p.mesh = null; showProgress(); manageParts(); } });
 }
@@ -200,7 +210,7 @@ function manageParts() {
     if (used > 0 && used + cand.n > BUDGET) {  // over budget: release the farthest part, or keep what we have
       const far = parts.filter((p) => p.state === 2).sort((a, b) => partDist(b) - partDist(a))[0];
       if (!far || partDist(far) < 1.5 * partDist(cand) + 5) return;
-      scene.remove(far.mesh); far.mesh.dispose?.(); far.mesh = null; far.state = 0;
+      scene.remove(far.mesh); far.mesh.dispose?.(); far.mesh = null; far.state = 0; frames.invalidate();
       if (used - far.n + cand.n > BUDGET) continue;  // still too much: release another one
     }
     startPart(cand);
@@ -214,7 +224,7 @@ let sky = null;
 function setSky(cfg) {
   if (sky) { scene.remove(sky); sky.material.uniforms.map.value?.dispose(); sky.material.dispose(); sky.geometry.dispose(); sky = null; }
   if (!cfg?.url) return;
-  const tex = new THREE.TextureLoader().load(cfg.url); tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = new THREE.TextureLoader().load(cfg.url, () => frames.invalidate()); tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
   const m = new THREE.Matrix3().fromArray(cfg.m ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]).transpose(); // fromArray is column-major
   const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false,
@@ -232,7 +242,7 @@ function setSky(cfg) {
   scene.add(sky);
 }
 async function load(i) {
-  cur = metas[i]; wp = 0; loadGen++;
+  cur = metas[i]; wp = 0; loadGen++; frames.invalidate();
   setSky(cur.sky);
   for (const p of parts) if (p.mesh) { scene.remove(p.mesh); p.mesh.dispose?.(); }
   const V = (a) => new THREE.Vector3().fromArray(a);
@@ -263,14 +273,15 @@ addEventListener("keydown", (e) => {
   else if (e.key === "0") { wp = 0; goto(cur.start); }
 });
 await load(+$("scene").value);
-const perf = new Perf({ renderer, spark, camera, params, build: BUILD, getParts: () => parts, getMeta: () => cur }); // ?debug=1, ?bench= (perf.js)
+const perf = new Perf({ renderer, spark, camera, params, frames, build: BUILD, getParts: () => parts, getMeta: () => cur }); // ?debug=1, ?bench= (perf.js)
 const clock = new THREE.Clock();
 let partTick = 0;
-renderer.setAnimationLoop(() => {
+renderer.setAnimationLoop((now) => {
+  frames.begin(now);
   const dt = clock.getDelta(); joy?.update(camera, dt); fly?.update(camera, dt);
   perf.tick();  // after the controls: a running bench owns the camera
   if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); }  // load / release parts as the camera moves
-  perf.render(scene, camera);
+  if (frames.due(now)) perf.render(scene, camera);  // only when something changed (frames.js)
 });
 </script>
 </body>
