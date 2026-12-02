@@ -18,24 +18,25 @@ const STILL_MS = 250;      // the camera counts as still after this long without
 const STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];      // pixel ratios the moving resolution steps through
 const RETRY_MS = 60000;    // a step that overloaded the device is not tried again for this long
 const PRESETS = {
-  // fps: cap while moving (0 = none). min..move: range of the pixel ratio while moving; it starts at `start` and adapts.
+  // fps: cap while moving (0 = the display's refresh rate). min..move: range of the pixel ratio while moving; it starts at `start` and adapts.
   // still: pixel ratio of the frame that stays. side: cap of the canvas' short side in pixels.
   // lod: Spark's LoD splat target in millions (null = Spark's default for the device). shrink: at the lowest ratio the
   // target may be lowered as well. sortMs: shortest time between sorts. lodMs: shortest time between LoD passes
   // while moving.
   // The touch numbers come from a Pixel 10 (PowerVR GPU, ~21 ms per million splats + ~14 ms per megapixel per frame):
-  // 30 fps with a frame cost near 15 ms is even, and anything that saturates the GPU stutters (a 60 fps cap did, at
-  // every setting that still looked acceptable). ?fps=60 remains available for stronger phones.
+  // 30 fps with a frame cost near 15 ms is even, and anything that saturates the GPU stutters. Standard and high
+  // start at the display's rate all the same (the owner's choice: only the battery saver gives up frame rate from the
+  // start), and _adapt lowers the cap to 60 and then 30 on a device that cannot keep up at the lowest resolution.
   // Power while moving follows splats x frames per second, not pixels: 5.3 W at 0.4-0.5M splats and 30 fps, 3.5 W at
   // 0.2M, 3.2 W at 15 fps (1.05 W idle), and the same 5.4-5.8 W at four times the pixels. Hence the low LoD targets.
   touch: {
     perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1.5, side: 1080, lod: 0.25, shrink: true, sortMs: 200, lodMs: 1000 },
-    default: { fps: 30, min: 0.75, start: 1, move: 1.5, still: 2, side: 1080, lod: 0.4, shrink: true, sortMs: 150, lodMs: 700 },
-    high:    { fps: 30, min: 1, start: 1.5, move: 2, still: 3, side: 1440, lod: null, shrink: false, sortMs: 100, lodMs: 500 },
+    default: { fps: 0, min: 0.75, start: 1, move: 1.5, still: 2, side: 1080, lod: 0.4, shrink: true, sortMs: 150, lodMs: 700 },
+    high:    { fps: 0, min: 1, start: 1.5, move: 2, still: 3, side: 1440, lod: null, shrink: false, sortMs: 100, lodMs: 500 },
   },
   desktop: {
     perf:    { fps: 30, min: 0.5, start: 1, move: 1, still: 1, side: 1440, lod: 1.0, shrink: true, sortMs: 100, lodMs: 300 },
-    default: { fps: 60, min: 0.75, start: 2, move: 2, still: 2, side: 2160, lod: null, shrink: false, sortMs: 0, lodMs: 0 },
+    default: { fps: 0, min: 0.75, start: 2, move: 2, still: 2, side: 2160, lod: null, shrink: false, sortMs: 0, lodMs: 0 },
     high:    { fps: 0, min: 1, start: 2, move: 2, still: 2, side: 4320, lod: null, shrink: false, sortMs: 0, lodMs: 0 },
   },
 };
@@ -65,7 +66,7 @@ export class Frames {
   setQuality(q) {
     const p = PRESETS[this.touch ? "touch" : "desktop"][q], num = (k) => { const v = parseFloat(this.params.get(k)); return v >= 0 ? v : null; };
     this.quality = q;
-    this.fps = num("fps") ?? p.fps;
+    this.fps = num("fps") ?? p.fps; this.fpsFixed = num("fps") !== null;   // ?fps= pins the cap
     const pr = num("pr");
     this.caps = { min: p.min, move: pr || p.move, still: pr || p.still, side: pr ? Infinity : p.side, shrink: p.shrink };
     this.adaptive = !pr && this.params.get("adapt") !== "0";
@@ -143,6 +144,7 @@ export class Frames {
   // saturation every depth readback blocks for 60-130 ms.
   // Each second of motion is judged: two in a row that lost more than 8 % step the ratio down, six in a row that lost
   // less than 3 % step it up again. A single late frame (a sort, a LoD update) does not count.
+  // At the lowest ratio the frame rate gives way next (display rate, 60, 30), and the splat count last.
   _adapt(now, gap) {
     if (!this.adaptive || this.nominal === Infinity) return;
     const interval = this.fps > 0 ? Math.max(1000 / this.fps, this.nominal) : this.nominal, b = this.bucket;
@@ -155,9 +157,13 @@ export class Frames {
     if (this.bad >= 2) {
       this.bad = 0;
       this.failed.set(this.moveRatio, now);
+      const rate = 1000 / interval, cap = rate > 66 ? 60 : rate > 33 ? 30 : 0;
       if (i > 0 && STEPS[i - 1] >= this.caps.min) this.moveRatio = STEPS[i - 1];
-      // At the lowest resolution the per-splat work is what is left: draw fewer splats. This is not undone, because
-      // every change of the target costs a LoD pass and a sort.
+      // The lower cap stays for the session: trying the higher rate again would bring the stutter back each time.
+      // The ratios that failed at the higher rate get a fresh chance.
+      else if (cap && !this.fpsFixed) { this.fps = cap; this.failed.clear(); }
+      // At the lowest resolution and 30 fps the per-splat work is what is left: draw fewer splats. This is not undone
+      // either, because every change of the target costs a LoD pass and a sort.
       else if (this.caps.shrink) this.spark.lodSplatCount = Math.max(2e5, 0.75 * (this.spark.lodSplatCount ?? this.spark.defaultSplatTarget()));
     } else if (this.good >= 6) {
       this.good = 0;
