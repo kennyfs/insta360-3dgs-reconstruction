@@ -5,6 +5,8 @@
 #   STEPS (15000), CAP (2500000), FRAC (vote share, 0.5), SP_EXTRA (extra spirula flags),
 #   SKY=1 -> --background-mode skybox (exterior scenes only; the viewer must then draw sky.webp).
 # Same post steps and output layout as m1_chain.sh (ckpt_scene_clean.pt, vote/, stills/, flythrough.mp4).
+# Resumable: checkpoints every SAVE (500) steps, synced to Drive work/train/out_NAME/sp_run every 5 min (sync_run.sh);
+# relaunching on a fresh VM copies that run back and passes --resume (Colab may reclaim a VM mid-training).
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 WS=${WS_SSH:?WS_SSH missing (vm.env)}; NAME=${NAME:?}; STEPS=${STEPS:-15000}; CAP=${CAP:-2500000}; FRAC=${FRAC:-0.5}
 D=/content/s_$NAME; O=/content/r_$NAME; LOG=/content/sc_$NAME.log
@@ -21,8 +23,14 @@ B=/content/spirula/src/build_vulkan/spirula
     tar xf /content/$(basename $DATA_TAR) -C $D && rm /content/$(basename $DATA_TAR); echo "data $(( $(date +%s)-t ))s"; }
   cd /content/code && python scripts/to_nerfstudio.py $D $D --mask_prefix masks_train/
   SKYF=""; [ "${SKY:-0}" = 1 ] && SKYF="--background-mode skybox"
+  RES=""
+  if [ ! -d $D/outputs/run ] && rclone lsf gd:work/train/out_$NAME/sp_run/ -q 2>/dev/null | grep -q .; then
+    mkdir -p $D/outputs/run && rclone copy gd:work/train/out_$NAME/sp_run $D/outputs/run -q 2>&1 | grep -v client_id; echo "restored run from Drive"
+  fi
+  ls -d $D/outputs/run/step-* >/dev/null 2>&1 && RES="--resume $D/outputs/run" && echo "RESUME $(ls -d $D/outputs/run/step-* | tail -1)"
+  NAME=$NAME nohup bash /content/code/colab/sync_run.sh > /content/sync_$NAME.log 2>&1 &
   t=$(date +%s)
-  $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
+  $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
      --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
      --background-transparency-suppression random $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
      | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed/'
