@@ -204,8 +204,34 @@ function manageParts() {
     startPart(cand);
   }
 }
+// Learned sky (exterior scenes trained with Spirula's skybox): "sky": {"url": equirect image, "m": 3x3 row-major rotation from
+// viewer directions to the trainer's frame}. Spirula's equirect convention (checkpoint/BackgroundExport.cpp): for a unit
+// direction d in its frame, lat = asin(d.y), lon = atan2(d.x, d.z); u = lon / 2pi + 0.5, v = 0.5 - lat / pi (v from the top).
+// Drawn as a large sphere around the camera, before the splats, without depth writes.
+let sky = null;
+function setSky(cfg) {
+  if (sky) { scene.remove(sky); sky.material.uniforms.map.value?.dispose(); sky.material.dispose(); sky.geometry.dispose(); sky = null; }
+  if (!cfg?.url) return;
+  const tex = new THREE.TextureLoader().load(cfg.url); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  const m = new THREE.Matrix3().fromArray(cfg.m ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]).transpose(); // fromArray is column-major
+  const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false,
+    uniforms: { map: { value: tex }, M: { value: m } },
+    vertexShader: "varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
+    fragmentShader: `uniform sampler2D map; uniform mat3 M; varying vec3 vDir;
+      void main() { vec3 d = normalize(M * normalize(vDir));
+        vec2 uv = vec2(atan(d.x, d.z) / 6.28318530718 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
+        gl_FragColor = vec4(texture2D(map, uv).rgb, 1.0);
+        #include <colorspace_fragment>
+      }` });
+  sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), mat);
+  sky.renderOrder = -1; sky.frustumCulled = false;
+  sky.onBeforeRender = () => sky.position.copy(camera.position);
+  scene.add(sky);
+}
 async function load(i) {
   cur = metas[i]; wp = 0; loadGen++;
+  setSky(cur.sky);
   for (const p of parts) if (p.mesh) { scene.remove(p.mesh); p.mesh.dispose?.(); }
   const V = (a) => new THREE.Vector3().fromArray(a);
   parts = (cur.parts ?? (cur.urls ?? [cur.url]).map((url) => ({ url }))).map((q) => ({ url: q.url, bytes: q.bytes ?? 0, n: q.n ?? 0,

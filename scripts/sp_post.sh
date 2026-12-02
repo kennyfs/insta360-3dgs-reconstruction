@@ -27,7 +27,9 @@ fi
 if [ -n "${META:-}" ]; then cp "$META" "$W/meta.json"; else
   python scripts/make_viewer_meta.py "$SCJ" "$W/meta.json" --id "$ID" --name "${SCENE_NAME:-$ID}" --url "scenes/$ID.spz" --up 0,0,1 --every 8
 fi
-python3 - "$W/meta.json" "$V/scenes.json" "$W/part.json" "$SD" "$EXT" <<'PY'
+# learned sky (SKY=1 runs): image + rotation from viewer directions to the trainer's frame (see setSky in index.html)
+SKYJ=""; if [ -f "$O/sky.webp" ]; then cp "$O/sky.webp" "$SD/${ID}_sky.webp"; SKYJ="$O/scene_transform.json"; fi
+python3 - "$W/meta.json" "$V/scenes.json" "$W/part.json" "$SD" "$EXT" "$SKYJ" <<'PY'
 import glob, json, os, sys
 import numpy as np
 m = json.load(open(sys.argv[1])); p, pj, sd, ext = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
@@ -45,6 +47,11 @@ for f, b in zip(files, boxes):
     m["parts"].append({"url": "scenes/" + os.path.basename(f), "bytes": os.path.getsize(f), "n": b["n"],
                        "min": v.min(0).round(2).tolist(), "max": v.max(0).round(2).tolist()})
 m["bytes"] = sum(q["bytes"] for q in m["parts"])
+m.pop("sky", None)
+if len(sys.argv) > 6 and sys.argv[6]:
+    Rtw = np.array(json.load(open(sys.argv[6]))["train_from_world"]["rotation"]["matrix_3x3"], dtype=float)
+    M = Rtw @ R.T  # viewer direction -> scene (world) direction -> trainer frame
+    m["sky"] = {"url": f"scenes/{m['id']}_sky.webp", "m": M.round(6).flatten().tolist()}
 cur = json.load(open(p)) if os.path.exists(p) else []
 cur = [c for c in cur if c.get("id") != m["id"]] + [m]
 json.dump(cur, open(p, "w"), ensure_ascii=False)
