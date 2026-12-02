@@ -22,7 +22,10 @@ B=/content/spirula/src/build_vulkan/spirula
   [ -f $D/scene.json ] || { t=$(date +%s); rclone copy "gd:${DATA_TAR:?}" /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id
     tar xf /content/$(basename $DATA_TAR) -C $D && rm /content/$(basename $DATA_TAR); echo "data $(( $(date +%s)-t ))s"; }
   cd /content/code && python scripts/to_nerfstudio.py $D $D --mask_prefix masks_train/
-  SKYF=""; [ "${SKY:-0}" = 1 ] && SKYF="--background-mode skybox"
+  # skybox: transparency suppression must be off, or the random per-step background replaces the sky everywhere except
+  # on mask segments (none with --mask-mode ignore) and the sky never trains (x1nd: a flat 128-gray background.webp)
+  SKYF="--background-transparency-suppression random"
+  [ "${SKY:-0}" = 1 ] && SKYF="--background-mode skybox --background-transparency-suppression none"
   RES=""
   if [ ! -d $D/outputs/run ] && rclone lsf gd:work/train/out_$NAME/sp_run/ -q 2>/dev/null | grep -q .; then
     mkdir -p $D/outputs/run && rclone copy gd:work/train/out_$NAME/sp_run $D/outputs/run -q 2>&1 | grep -v client_id; echo "restored run from Drive"
@@ -39,7 +42,7 @@ B=/content/spirula/src/build_vulkan/spirula
       pkill -f -- "--data $D --data-format"; } ) &   # this run only: several runs may share the VM
   $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run $RES --steps-per-save ${SAVE:-500} \
      --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
-     --background-transparency-suppression random --disable-viewer 1 --keep-viewer-alive 0 $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+     --disable-viewer 1 --keep-viewer-alive 0 $SKYF ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
      | awk 'NR%200==1 || /rror|nan|NaN|psnr|PSNR|aved|xport|one|ailed/'
   echo "TRAIN_RC=${PIPESTATUS[0]} train $(( $(date +%s)-t ))s"
   PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1); echo "PLY=$PLY"
