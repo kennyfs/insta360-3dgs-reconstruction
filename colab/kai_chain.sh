@@ -80,10 +80,11 @@ LOG=/content/kai_chain_$RUN.log
     { [ -s $D/outputs/run/run.tar ] || [ -n "$(find $D/outputs/run -maxdepth 1 -name 'step-*' 2>/dev/null | head -1)" ]; } \
       && RES="--resume $D/outputs/run" && echo "resuming: $(ls $D/outputs/run | tr '\n' ' ')"
     ( while sleep 300; do [ -d $D/outputs/run ] && rclone sync $D/outputs/run gk:work/kai/out_$RUN/sp_run -q --transfers 8 2>&1 | grep -v client_id; done ) & SYNC=$!
+    nohup python3 /content/kai_code/colab/kai_spguard.py $D 180 > /content/kai_spguard.log 2>&1 &  # in case it lingers after training
     nohup bash /content/kai_code/colab/kai_midcheck_ply.sh $RUN > /content/kai_midcheck.log 2>&1 &  # holdout subset per checkpoint
     $B train 3dgs --data $D --data-format nerfstudio --output-dir-prefix $D/outputs --output-dir-name run \
        --num-iterations $STEPS --cap-max $CAP --mask-mode ignore --scene-center none \
-       --background-transparency-suppression random --steps-per-save ${SP_SAVE:-500} $RES ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
+       --background-transparency-suppression random --steps-per-save ${SP_SAVE:-500} --disable-viewer --keep-viewer-alive 0 $RES ${SP_EXTRA:-} --lang en 2>&1 | tr '\r' '\n' | grep -vE "^\s*$" \
        | awk 'NR%20==1 || /rror|nan|NaN|aved|xport|one|ailed|emory/ {print; fflush()}' > /content/kai_train_$RUN.log
     echo "TRAIN_RC=${PIPESTATUS[0]}"; kill $SYNC 2>/dev/null; tail -3 /content/kai_train_$RUN.log; el train
     PLY=$D/outputs/run/run.ply; [ -f $PLY ] || PLY=$(find $D/outputs -name "*.ply" -size +10M | sort | tail -1)
