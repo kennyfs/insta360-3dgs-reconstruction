@@ -68,12 +68,16 @@ else:
     if a.zones:
         S = torch.load(os.path.join(a.stats, "stats.pt")); assert S["n_k"] == n_k
         vis, dvis = S["vis"].numpy(), S["d_vis"].numpy()
+        pas_, agr_ = S["pass"].numpy(), S["agree"].numpy()
         ii = [k for k, p in enumerate(P) if not p.get("exterior")]; ee = [k for k, p in enumerate(P) if p.get("exterior")]
         # inside the building: interior cameras saw it and exterior cameras never did (it lies behind their surfaces).
         # (Closer-to-interior-cameras also took the interior parts' clutter just outside the windows, which only the
         # exterior views can clear.)
-        zone0 = (vis[:, ii].sum(1) >= 2) & ((vis[:, ee].sum(1) == 0) if ee else True)
-        log("interior zone", int(zone0.sum()), "of", N); del S, vis, dvis
+        if a.zones == 2:  # in the free space interior cameras looked through (corridor air), not merely seen by them
+            zone0 = ((pas_[:, ii] >= 2) & (pas_[:, ii] >= 0.5 * (pas_[:, ii] + agr_[:, ii]))).any(1)
+        else:
+            zone0 = (vis[:, ii].sum(1) >= 2) & ((vis[:, ee].sum(1) == 0) if ee else True)
+        log("interior zone", int(zone0.sum()), "of", N); del S, vis, dvis, pas_, agr_
     rules = [r for r in a.drop.split(",") if r]
     if rules:
         S = torch.load(os.path.join(a.stats, "stats.pt")); assert S["n_k"] == n_k
