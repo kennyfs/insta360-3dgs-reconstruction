@@ -6,7 +6,7 @@ Per column, a window indicator in the window's height band: brightness (seen fro
 local pier level and window level; its left and right edges are the half-level crossings (sub-pixel), centre and width
 follow. Windows of two elevations are paired nearest-first starting at --anchor (a u where both agree within half a bay)
 and walking outwards, so offsets larger than half a bay far from the anchor still pair correctly.
-Usage: m2_window_pos.py OUT A.npz[:dark] B.npz[:dark] [C.npz ...] [--band z0,z1 (m) --anchor -50]
+Usage: m2_window_pos.py OUT A.npz[:dark][@z0,z1] B.npz[:dark][@z0,z1] [C.npz ...] [--band z0,z1 (m) --anchor -50]
 Prints per window: u_A, du of B (and C ...) vs A, width; writes OUT.json and OUT.png (du vs u).
 """
 import argparse, json
@@ -21,10 +21,11 @@ a = ap.parse_args()
 
 
 def windows(path):
-    f, _, mode = path.partition(":"); D = np.load(f); px, u0, z1 = float(D["px"]), float(D["u0"]), float(D["z1"])
+    path, _, band = path.partition("@"); f, _, mode = path.partition(":"); D = np.load(f); px, u0, z1 = float(D["px"]), float(D["u0"]), float(D["z1"])
+    band = band or a.band
     lum = D["rgb"].astype(float).mean(2); cov = 1 - np.exp(-D["w"].astype(float)); H, W = lum.shape
-    if a.band:
-        b0, b1 = map(float, a.band.split(",")); r0, r1 = int((z1 - b1) / px), int((z1 - b0) / px)
+    if band:
+        b0, b1 = map(float, band.split(",")); r0, r1 = int((z1 - b1) / px), int((z1 - b0) / px)
     else:
         rows = np.nonzero(cov.mean(1) > 0.3)[0]; r0, r1 = rows[0] + int(0.2 * len(rows)), rows[0] + int(0.8 * len(rows))
     L = lum[r0:r1]; C = cov[r0:r1] > 0.5
@@ -51,7 +52,7 @@ def windows(path):
     return out
 
 
-Ws = [windows(f) for f in a.files]; names = [f.split("/")[-1].split(".npz")[0] + ("(dark)" if f.endswith(":dark") else "") for f in a.files]
+Ws = [windows(f) for f in a.files]; names = [f.split("/")[-1].split(".npz")[0] + ("(dark)" if ":dark" in f else "") for f in a.files]
 for n, w in zip(names, Ws): print(n, len(w), "windows, width median", round(float(np.median([x["w"] for x in w])), 3) if w else "-")
 A = Ws[0]; res = {"names": names, "windows": [w for w in Ws], "pairs": {}}
 fig, ax = plt.subplots(figsize=(16, 6))

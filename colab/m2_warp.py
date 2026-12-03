@@ -37,6 +37,8 @@ ap.add_argument("--yaw", type=int, default=1, help="1: first turn the part about
                 "window-wall line is parallel to --ref's over --overlap (a part linked to the others at one spot carries any yaw "
                 "error of that link along its whole length)")
 ap.add_argument("--pivot", default="-50,11.7", help="u,v of the turn: where the part is linked to the rest (the central stair)")
+ap.add_argument("--umap", default="", help="JSON {knots, move}: measured along-corridor map u -> u + move(u) (window-by-window "
+                "offsets against the neighbours); replaces --seg periods and the profile shift")
 ap.add_argument("--ply", default="", help="PLY to warp instead of the config's (same coordinates, e.g. a retrained part)")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 cfg = json.load(open(a.config)); P = {p["name"]: p for p in cfg["parts"]}
@@ -94,27 +96,38 @@ if a.yaw:
     print(f"yaw: {a.ref} wall slope {np.degrees(np.arctan(cr[0])):+.3f} deg, {a.part} {np.degrees(np.arctan(cp[0])):+.3f} deg -> turn "
           f"{np.degrees(dyaw):+.3f} deg about u,v {pu},{pv}", flush=True)
     A = transform_gaussians(A, SY); Up = surf(A)
-segs = []
-for sg in a.seg:
-    rng, tgt = sg.split(":"); lo, hi = map(float, rng.split(","))
-    if tgt not in other: other[tgt] = surf(load(tgt))
-    pt, qt = period(other[tgt], tgt, lo, hi); pp, qp = period(Up, a.part, lo, hi); segs.append(((lo + hi) / 2, pt / pp))
-    print(f"segment {lo:.0f},{hi:.0f}: {tgt} period {pt:.4f} (ac {qt:.2f}), {a.part} {pp:.4f} (ac {qp:.2f}) -> stretch {pt / pp:.4f}", flush=True)
-segs.sort(); cu = np.array([x for x, _ in segs]); cs = np.array([y for _, y in segs])
-grid = np.arange(u0 - 10, u1 + 10, 0.05); st = np.interp(grid, cu, cs)
-F = np.concatenate([[0], np.cumsum((st[1:] + st[:-1]) / 2 * 0.05)]); uc = (u0 + u1) / 2; F += uc - np.interp(uc, grid, F)
-fmap = lambda u: np.interp(u, grid, F); smap = lambda u: np.interp(u, grid, st) if a.iso else np.ones_like(u)
+if a.umap:  # measured map (window-by-window correspondences): u_target = u + move(u), piecewise linear
+    um = json.load(open(a.umap)); kn, mv = np.array(um["knots"]), np.array(um["move"])
+    grid = np.arange(u0 - 10, u1 + 10, 0.05); slope_l, slope_r = (mv[1] - mv[0]) / (kn[1] - kn[0]), (mv[-1] - mv[-2]) / (kn[-1] - kn[-2])
+    mvg = np.interp(grid, kn, mv) + np.where(grid < kn[0], (grid - kn[0]) * slope_l, 0) + np.where(grid > kn[-1], (grid - kn[-1]) * slope_r, 0)
+    F = grid + mvg; st = np.gradient(F, grid); segs = []
+    print("umap: stretch", np.round(1 + np.diff(mv) / np.diff(kn), 4).tolist(), flush=True)
+else:
+    segs = []
+    for sg in a.seg:
+        rng, tgt = sg.split(":"); lo, hi = map(float, rng.split(","))
+        if tgt not in other: other[tgt] = surf(load(tgt))
+        pt, qt = period(other[tgt], tgt, lo, hi); pp, qp = period(Up, a.part, lo, hi); segs.append(((lo + hi) / 2, pt / pp))
+        print(f"segment {lo:.0f},{hi:.0f}: {tgt} period {pt:.4f} (ac {qt:.2f}), {a.part} {pp:.4f} (ac {qp:.2f}) -> stretch {pt / pp:.4f}", flush=True)
+    segs.sort(); cu = np.array([x for x, _ in segs]); cs = np.array([y for _, y in segs])
+    grid = np.arange(u0 - 10, u1 + 10, 0.05); st = np.interp(grid, cu, cs)
+    F = np.concatenate([[0], np.cumsum((st[1:] + st[:-1]) / 2 * 0.05)]); uc = (u0 + u1) / 2; F += uc - np.interp(uc, grid, F)
+fmap = lambda u: np.interp(u, grid, F)
+smap = lambda u: np.interp(u, grid, st) if a.iso else np.ones_like(u)
 sj = json.load(open(os.path.join(P[a.part]["data"], "scene.json")))
 S0 = SY @ np.array(P[a.part]["sim3"], float)  # part scene -> merged frame, turned
 Cm = rot(np.array([(lambda W: -W[:3, :3].T @ W[:3, 3])(transform_w2c(f["w2c"], S0)) for f in sj["frames"]]))
 vc, zc = float(np.median(Cm[:, 1])), float(np.median(Cm[:, 2])); print(f"iso {a.iso}: scaling about v {vc:.3f}, z {zc:.3f}", flush=True)
 # shift along u: the warped window profile onto the reference's over the overlap
-hr = zprof(sel(Ur, a.ref, *ol, (v0, v1))[:, 0], *ol)
-Uw = Up.copy(); Uw[:, 0] = fmap(Uw[:, 0]); hw = zprof(sel(Uw, a.part, *ol, (v0, v1))[:, 0], *ol)
-cc = np.correlate(hr, hw, "full") / len(hr); lags = (np.arange(len(cc)) - (len(hr) - 1)) * 0.02
-ok = np.abs(lags) < 1.4; j = np.argmax(np.where(ok, cc, -1e9)); du = float(lags[j])
-far = ok & (np.abs(lags - du) > 0.6)
-print(f"shift along u {du:+.3f} m (corr {cc[j]:.3f}, best other {cc[far].max():.3f})", flush=True)
+if a.umap:
+    du = 0.0  # the map already places the part along u
+else:
+    hr = zprof(sel(Ur, a.ref, *ol, (v0, v1))[:, 0], *ol)
+    Uw = Up.copy(); Uw[:, 0] = fmap(Uw[:, 0]); hw = zprof(sel(Uw, a.part, *ol, (v0, v1))[:, 0], *ol)
+    cc = np.correlate(hr, hw, "full") / len(hr); lags = (np.arange(len(cc)) - (len(hr) - 1)) * 0.02
+    ok = np.abs(lags) < 1.4; j = np.argmax(np.where(ok, cc, -1e9)); du = float(lags[j])
+    far = ok & (np.abs(lags - du) > 0.6)
+    print(f"shift along u {du:+.3f} m (corr {cc[j]:.3f}, best other {cc[far].max():.3f})", flush=True)
 # shift across: the two corridor walls
 vv = tuple(map(float, a.across.split(",")))
 

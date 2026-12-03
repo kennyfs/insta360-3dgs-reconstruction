@@ -17,6 +17,7 @@ ap.add_argument("--win", type=float, default=2.4); ap.add_argument("--step", typ
 ap.add_argument("--su", type=float, default=0.8); ap.add_argument("--sz", type=float, default=0.3)
 ap.add_argument("--zshift", type=float, default=0.0, help="B's z band is this much below/above A's (two storeys: 0 with --sz 0)")
 ap.add_argument("--min_score", type=float, default=0.3)
+ap.add_argument("--track", type=float, default=None, help="u to start from; search follows the offset outwards (use with a small --su)")
 ap.add_argument("--cov", type=float, default=0.5, help="covered pixel: 1 - exp(-weight) above this")
 a = ap.parse_args()
 A, B = np.load(a.a), np.load(a.b); px = float(A["px"]); u0 = float(A["u0"]); assert abs(float(B["px"]) - px) < 1e-9 and abs(float(B["u0"]) - u0) < 1e-9
@@ -28,23 +29,41 @@ def prep(D):
 
 
 EA, MA = prep(A); EB, MB = prep(B); H, W = EA.shape; w = int(a.win / px); s = int(a.step / px); su = int(a.su / px); sz = int(a.sz / px)
-res = []
-for c in range(w // 2 + su, W - w // 2 - su, s):
+def match_at(c, centre):
     pa = EA[sz:H - sz, c - w // 2:c + w // 2]; ma = MA[sz:H - sz, c - w // 2:c + w // 2]
-    if ma.mean() < 0.15: continue
-    best = [];
+    if ma.shape[1] < w or ma.mean() < 0.15: return None
+    best = []
     for dz in range(-sz, sz + 1, 2):
-        for du in range(-su, su + 1, 1):
+        for du in range(centre - su, centre + su + 1):
+            if c - w // 2 + du < 0 or c + w // 2 + du > W: continue
             pb = EB[sz + dz:H - sz + dz, c - w // 2 + du:c + w // 2 + du]; mb = MB[sz + dz:H - sz + dz, c - w // 2 + du:c + w // 2 + du]
             m = ma & mb
             if m.mean() < 0.1: continue
             x, y = pa[m], pb[m]; x = (x - x.mean()) / (x.std() + 1e-9); y = (y - y.mean()) / (y.std() + 1e-9)
             best.append((float((x * y).mean()), du, dz))
-    if not best: continue
+    if not best: return None
     best.sort(reverse=True); sc, du, dz = best[0]
     second = max([b[0] for b in best if abs(b[1] - du) > int(0.6 / px)] or [-1])  # another window position is the usual alias
-    res.append({"u": round(u0 + c * px, 2), "du": round(du * px, 3), "dz": round(dz * px, 3), "score": round(sc, 3), "second": round(second, 3),
-                "ok": bool(sc > a.min_score and sc - second > 0.05)})
+    return {"u": round(u0 + c * px, 2), "du": round(du * px, 3), "dz": round(dz * px, 3), "score": round(sc, 3), "second": round(second, 3),
+            "ok": bool(sc > a.min_score and sc - second > 0.05)}
+
+
+res = []
+cols = list(range(w // 2, W - w // 2, s))
+if a.track is None:
+    for c in cols:
+        r = match_at(c, 0)
+        if r: res.append(r)
+else:  # walk outwards from --track (u), each search centred on the last good offset: offsets may grow past half a bay
+    ca = int((a.track - u0) / px)
+    for side in (1, -1):
+        seq = [c for c in cols if (c - ca) * side >= 0]; seq = seq if side > 0 else seq[::-1]; centre = 0
+        for c in seq:
+            r = match_at(c, centre)
+            if r:
+                res.append(r)
+                if r["ok"]: centre = int(round(r["du"] / px))
+    res = sorted({r["u"]: r for r in res}.values(), key=lambda r: r["u"])
 ok = [r for r in res if r["ok"]]; fit = None
 if len(ok) >= 3:
     U = np.array([r["u"] for r in ok]); D = np.array([r["du"] for r in ok]); k = np.ones(len(U), bool)
