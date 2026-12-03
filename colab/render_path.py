@@ -32,6 +32,7 @@ ap.add_argument("--segs", default="")
 ap.add_argument("--frames_dir", default="")
 ap.add_argument("--frange", default="", help="F0-F1: only path frames whose frame number is in this range")
 ap.add_argument("--still_every", type=int, default=0, help="save a still every N path samples (default sub*15)")
+ap.add_argument("--sky", default="", help="'R,G,B;R,G,B' zenith;horizon colours (0-255): gradient behind the splats instead of black")
 ap.add_argument("--up", default="auto", help="'x,y,z', or auto: +Z if scene.json has a non-identity transform, else -mean(cam y)")
 a = ap.parse_args()
 dev = "cuda"
@@ -103,10 +104,19 @@ for i, (c, fw) in enumerate(zip(Ci, Fi)):
     w2c[:3, :3] = Rc
     w2c[:3, 3] = -Rc @ cc
     with torch.no_grad():
-        img, _, _ = rasterization(sp["means"], F.normalize(sp["quats"], dim=-1), torch.exp(sp["scales"]),
+        img, alpha, _ = rasterization(sp["means"], F.normalize(sp["quats"], dim=-1), torch.exp(sp["scales"]),
                                   torch.sigmoid(sp["opacities"]), colors,
                                   torch.tensor(w2c, dtype=torch.float32, device=dev)[None], K, a.w, a.h,
                                   sh_degree=sh_deg, packed=False, rasterize_mode="antialiased")
+    if a.sky:
+        if i == 0 or "_pix" not in globals():
+            _yy, _xx = torch.meshgrid(torch.arange(a.h, device=dev) + 0.5, torch.arange(a.w, device=dev) + 0.5, indexing="ij")
+            _pix = torch.stack([(_xx - a.w / 2) / f, (_yy - a.h / 2) / f, torch.ones_like(_xx)], -1)
+            _zen, _hor = [torch.tensor([float(v) / 255 for v in c.split(",")], device=dev) for c in a.sky.split(";")]
+        d = _pix @ torch.tensor(Rc, dtype=torch.float32, device=dev)  # world ray directions (rows of Rc = camera axes)
+        el = (d @ torch.tensor(up, dtype=torch.float32, device=dev) / d.norm(dim=-1)).clamp(0, 1) ** 0.6
+        bg = _hor + (_zen - _hor) * el[..., None]
+        img = img + (1 - alpha) * bg[None]
     im = (img[0].clamp(0, 1) * 255).byte().cpu().numpy()
     proc.stdin.write(im.tobytes())
     if a.frames_dir and i % (a.still_every or a.sub * 15) == 0:

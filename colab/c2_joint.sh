@@ -8,7 +8,7 @@ export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyC
 { cd /content/code; C=$M/cfg.json
   python3 colab/m2_tune.py $C $M $J --steps ${STEPS:-8000} --eval_every 2000 --prune_every 1000 --drop ${DROP:-through,sky,dup,unseen} --zones 0 \
     --densify 0.6 --cap 1.0 --lr_means 5e-5 --lr_opac 2e-2 --opac_decay 0.1 --batch 2 --workers 10 ${EXTRA:-} > /content/c2j_tune_$NAME.log 2>&1 || { echo JOINT_FAILED; tail -20 /content/c2j_tune_$NAME.log; exit 1; }
-  rclone copy $J gd:work/c2/m_$NAME/joint/ --exclude "ckpt*" -q 2>&1 | grep -v client_id
+  rsync -a $J/scene.ply $J/tune_eval.json $WS_SSH:train/out_${NAME}_j/ && echo pushed_ply
   mkdir -p $J/panel $J/sup
   for pv in "e1d U" "e1d D" "g2d D" "f1d U" "x1sky2 C" "m0c08 C" "g2d C"; do set -- $pv
     python3 colab/m2_cmp.py $C $M/tune/scene.ply,$J/scene.ply $1 $J/panel 3 7 $2 2>&1 | tail -1; done

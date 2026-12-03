@@ -21,7 +21,7 @@ PY
   python3 colab/m2_tune.py $C $M $M/start --steps 0 --drop ${DROP:-through,sky,dup,unseen} --zones 0 --workers 4 > /content/c2m_start_$NAME.log 2>&1
   python3 colab/m2_tune.py $C $M $M/tune --steps ${STEPS:-4000} --eval_every 1000 --prune_every 1000 --drop ${DROP:-through,sky,dup,unseen} --zones 0 \
     --lr_means 0 --lr_geo 0 --lr_col 0 --lr_opac 2e-2 --opac_decay 0.05 --batch 4 --workers 10 ${EXTRA:-} > /content/c2m_tune_$NAME.log 2>&1 || { echo TUNE_FAILED; exit 1; }
-  rclone copy $M/tune gd:work/c2/m_$NAME/tune/ -q 2>&1 | q
+  rsync -a $M/tune/scene.ply $M/tune/tune_eval.json $WS_SSH:train/out_$NAME/ && echo pushed_ply  # Colab->Drive single files crawl (~2 MB/s)
   mkdir -p $M/panel
   for pv in "e1d U" "e1d D" "g2d D" "f1d U" "x1sky2 C" "m0c08 C" "g2d C"; do set -- $pv
     python3 colab/m2_cmp.py $C $M/start/start.ply,$M/tune/scene.ply $1 $M/panel 3 7 $2 2>&1 | tail -1; done
