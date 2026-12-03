@@ -1,11 +1,13 @@
 # Stop a Spirula train process that lingers after training (its built-in viewer keeps it alive by default).
-# Usage on the VM: nohup python3 kai_spguard.py DATA_DIR [GRACE_S=180] &
+# Usage on the VM: nohup python3 kai_spguard.py DATA_DIR [GRACE_S=180] [LOG] &
+# LOG: watch only this log (needed when runs follow each other: an earlier run's "complete" must not end the next).
 # Waits until a Spirula log says "Training complete" (and run.ply exists), waits GRACE_S, then sends SIGTERM to
 # processes whose cmdline contains "spirula", "train" and "--data DATA_DIR". Exits after that.
 import glob, os, re, signal, sys, time
 D = sys.argv[1].rstrip("/"); grace = int(sys.argv[2]) if len(sys.argv) > 2 else 180
+LOGS = [sys.argv[3]] if len(sys.argv) > 3 else None
 def done():
-    for f in glob.glob("/content/kd/logs/train_*.log") + glob.glob("/content/kai_train_*.log"):
+    for f in LOGS or glob.glob("/content/kd/logs/train_*.log") + glob.glob("/content/kai_train_*.log"):
         try:
             with open(f, "rb") as fh:
                 fh.seek(max(0, os.path.getsize(f) - 200000)); t = fh.read().decode("utf8", "replace")

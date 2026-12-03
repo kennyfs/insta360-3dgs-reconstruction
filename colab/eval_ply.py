@@ -3,6 +3,7 @@
 Reports masked PSNR, and PSNR after a per-image affine colour fit (fair to models trained with per-image colour
 correction such as a bilateral grid, which a holdout view cannot have).
 Usage: eval_ply.py PLY HOLDOUT_JSON DATA_ROOT OUT_JSON [--xform 4x4.json (world of PLY <- holdout world)] [--save_dir D]
+       [--save_every 10]
 """
 import argparse, json, os
 import numpy as np, torch
@@ -12,6 +13,7 @@ from gsplat import rasterization
 ap = argparse.ArgumentParser()
 ap.add_argument("ply"); ap.add_argument("holdout"); ap.add_argument("root"); ap.add_argument("out")
 ap.add_argument("--xform", default=""); ap.add_argument("--save_dir", default="")
+ap.add_argument("--save_every", type=int, default=10, help="save every k-th GT|render pair")
 a = ap.parse_args()
 dev = "cuda"
 f = open(a.ply, "rb"); h = b""
@@ -45,7 +47,7 @@ for i, fr in enumerate(H["frames"]):
     P = np.c_[pr[m], np.ones(m.sum())]; W = np.linalg.lstsq(P, gt[m], rcond=None)[0]
     mse_cc = ((np.clip(P @ W, 0, 1) - gt[m]) ** 2).mean()
     res.append({"file": fr["file_path"], "psnr": float(-10 * np.log10(mse)), "psnr_cc": float(-10 * np.log10(mse_cc))})
-    if a.save_dir and i % 10 == 0:
+    if a.save_dir and i % a.save_every == 0:
         Image.fromarray((np.concatenate([gt, pr], 1) * 255).astype(np.uint8)).save(os.path.join(a.save_dir, f"{i:04d}.jpg"), quality=85)
 out = {"n": len(res), "psnr": float(np.mean([r["psnr"] for r in res])), "psnr_cc": float(np.mean([r["psnr_cc"] for r in res])),
        "n_splats": n, "frames": res}
