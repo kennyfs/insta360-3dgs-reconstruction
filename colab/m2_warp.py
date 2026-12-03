@@ -33,6 +33,10 @@ ap.add_argument("--z", nargs="*", default=["g2d=1.0,2.8", "f1d=-2.4,-0.6", "x1sk
 ap.add_argument("--iso", type=int, default=1, help="1: scale across the corridor and in height by the same local stretch "
                 "(scale drift of a reconstruction is locally isotropic; stretching only along u makes the part disagree with its "
                 "own photos), about the part's median camera line; Gaussian sizes grow with it. 0: along u only")
+ap.add_argument("--yaw", type=int, default=1, help="1: first turn the part about the vertical through --pivot so that its "
+                "window-wall line is parallel to --ref's over --overlap (a part linked to the others at one spot carries any yaw "
+                "error of that link along its whole length)")
+ap.add_argument("--pivot", default="-50,11.7", help="u,v of the turn: where the part is linked to the rest (the central stair)")
 ap.add_argument("--ply", default="", help="PLY to warp instead of the config's (same coordinates, e.g. a retrained part)")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 cfg = json.load(open(a.config)); P = {p["name"]: p for p in cfg["parts"]}
@@ -66,6 +70,30 @@ def period(U, name, lo, hi):  # autocorrelation peak between 1.5 and 4 m, parabo
 load = lambda n: transform_gaussians(read_ply(P[n]["ply"])[2], P[n]["sim3"])
 hd, _, A = read_ply(a.ply or P[a.part]["ply"]); A = transform_gaussians(A, P[a.part]["sim3"])
 Up = surf(A); Ur = surf(load(a.ref)); other = {a.ref: Ur}
+
+
+def wall_line(U, name, lo, hi):  # v = c0 + c1 u of the window wall: densest v per 2 m of u, robust line fit
+    Q = sel(U, name, lo, hi, (v0, v1)); us, vs = [], []
+    for b in np.arange(lo, hi, 2.0):
+        q = Q[(Q[:, 0] >= b) & (Q[:, 0] < b + 2), 1]
+        if len(q) < 30: continue
+        h, e = np.histogram(q, bins=np.arange(v0, v1 + 0.02, 0.02)); h = np.convolve(h, np.ones(5) / 5, "same"); us.append(b + 1); vs.append(e[np.argmax(h)] + 0.01)
+    us, vs = np.array(us), np.array(vs); k = np.ones(len(us), bool)
+    for _ in range(3):
+        c = np.polyfit(us[k], vs[k], 1); r = vs - np.polyval(c, us); k = np.abs(r) < max(0.05, 3 * np.median(np.abs(r[k])))
+    return c
+
+
+SY = np.eye(4)
+if a.yaw:
+    cr = wall_line(Ur, a.ref, *ol); cp = wall_line(Up, a.part, u0, u1)
+    dyaw = float(np.arctan(cr[0]) - np.arctan(cp[0])); pu, pv = map(float, a.pivot.split(","))
+    pc = unrot(np.array([[pu, pv, 0.0]]))[0]; cz, sz = np.cos(dyaw), np.sin(dyaw); Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    # turning by dyaw in building axes = turning by dyaw in the merged frame (both are about the vertical)
+    SY[:3, :3] = Rz; SY[:3, 3] = pc - Rz @ pc
+    print(f"yaw: {a.ref} wall slope {np.degrees(np.arctan(cr[0])):+.3f} deg, {a.part} {np.degrees(np.arctan(cp[0])):+.3f} deg -> turn "
+          f"{np.degrees(dyaw):+.3f} deg about u,v {pu},{pv}", flush=True)
+    A = transform_gaussians(A, SY); Up = surf(A)
 segs = []
 for sg in a.seg:
     rng, tgt = sg.split(":"); lo, hi = map(float, rng.split(","))
@@ -77,7 +105,8 @@ grid = np.arange(u0 - 10, u1 + 10, 0.05); st = np.interp(grid, cu, cs)
 F = np.concatenate([[0], np.cumsum((st[1:] + st[:-1]) / 2 * 0.05)]); uc = (u0 + u1) / 2; F += uc - np.interp(uc, grid, F)
 fmap = lambda u: np.interp(u, grid, F); smap = lambda u: np.interp(u, grid, st) if a.iso else np.ones_like(u)
 sj = json.load(open(os.path.join(P[a.part]["data"], "scene.json")))
-Cm = rot(np.array([(lambda W: -W[:3, :3].T @ W[:3, 3])(transform_w2c(f["w2c"], P[a.part]["sim3"])) for f in sj["frames"]]))
+S0 = SY @ np.array(P[a.part]["sim3"], float)  # part scene -> merged frame, turned
+Cm = rot(np.array([(lambda W: -W[:3, :3].T @ W[:3, 3])(transform_w2c(f["w2c"], S0)) for f in sj["frames"]]))
 vc, zc = float(np.median(Cm[:, 1])), float(np.median(Cm[:, 2])); print(f"iso {a.iso}: scaling about v {vc:.3f}, z {zc:.3f}", flush=True)
 # shift along u: the warped window profile onto the reference's over the overlap
 hr = zprof(sel(Ur, a.ref, *ol, (v0, v1))[:, 0], *ol)
@@ -113,12 +142,12 @@ src = P[a.part]["data"]; dst = os.path.join(a.out, "d_" + a.part); os.makedirs(d
 for sub in os.listdir(src):
     if sub != "scene.json" and not os.path.lexists(os.path.join(dst, sub)): os.symlink(os.path.join(src, sub), os.path.join(dst, sub))
 for fr in sj["frames"]:
-    W = transform_w2c(fr["w2c"], P[a.part]["sim3"]); Rcw = W[:3, :3]; c = warp((-Rcw.T @ W[:3, 3])[None])[0]
+    W = transform_w2c(fr["w2c"], S0); Rcw = W[:3, :3]; c = warp((-Rcw.T @ W[:3, 3])[None])[0]
     W[:3, 3] = -Rcw @ c; fr["w2c"] = W.tolist()
 json.dump(sj, open(os.path.join(dst, "scene.json"), "w"))
 new = dict(P[a.part]); new.update(ply=os.path.join(a.out, a.part + ".ply"), data=dst, sim3=np.eye(4).tolist())
 cfg["parts"] = [new if p["name"] == a.part else p for p in cfg["parts"]]
 json.dump(cfg, open(os.path.join(a.out, "config.json"), "w"), indent=1)
-json.dump({"segments": segs, "du": du, "dv": dv, "iso": a.iso, "vc": vc, "zc": zc, "angle": a.angle, "grid": [float(grid[0]), 0.05], "F": F.tolist()},
+json.dump({"yaw_sim3": SY.tolist(), "segments": segs, "du": du, "dv": dv, "iso": a.iso, "vc": vc, "zc": zc, "angle": a.angle, "grid": [float(grid[0]), 0.05], "F": F.tolist()},
           open(os.path.join(a.out, "warp.json"), "w"))
 print("WARP_DONE", flush=True)
