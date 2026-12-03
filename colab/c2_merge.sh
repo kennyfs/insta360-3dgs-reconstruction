@@ -2,7 +2,7 @@
 # Merge the C2 parts: evidence sweep (merge2.py), start = carve 'through', opacity-only tune (m2_tune.py), review panels,
 # SOG v2 viewer parts (sog_ply.sh). Parts' data must already be in /content/c2/d_<part> (c2_job.sh).
 # Env: TAGS ("e1 g2 x1 f1": gd:work/c2/out_<tag>/ hold the C2 PLYs), NAME (viewer source name, default toyo_c2),
-#      STEPS (tune steps, 4000), EXTRA (more m2_tune args). Log /content/c2m_NAME.log; results ws train/out_NAME/.
+#      STEPS (tune steps, 4000), DROP (start carve rules, through,sky,dup,unseen), EXTRA (more m2_tune args). Log /content/c2m_NAME.log; results ws train/out_NAME/.
 set -a; . /content/code/vm.env; set +a
 NAME=${NAME:-toyo_c2}; M=/content/c2/m_$NAME; F=/content/c2/final; I=/content/c2/in
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
@@ -17,9 +17,9 @@ for p in c["parts"]: p["ply"]="$F/"+p["name"]+".ply"
 json.dump(c,open("$M/cfg.json","w"),indent=1)
 PY
   cd /content/code; C=$M/cfg.json
-  python3 colab/merge2.py $C $M sweep --sat 0.96 --ev_maxscale 1.0 --ev_far 60 > /content/c2m_sweep_$NAME.log 2>&1 || { echo SWEEP_FAILED; tail -5 /content/c2m_sweep_$NAME.log; exit 1; }
-  python3 colab/m2_tune.py $C $M $M/start --steps 0 --drop through --zones 0 --workers 4 > /content/c2m_start_$NAME.log 2>&1
-  python3 colab/m2_tune.py $C $M $M/tune --steps ${STEPS:-4000} --eval_every 1000 --prune_every 1000 --drop through --zones 0 \
+  [ -f $M/stats.pt ] && echo "sweep exists, reused" || { python3 colab/merge2.py $C $M sweep --sat 0.96 --ev_maxscale 1.0 --ev_far 60 > /content/c2m_sweep_$NAME.log 2>&1 || { echo SWEEP_FAILED; tail -5 /content/c2m_sweep_$NAME.log; exit 1; }; }
+  python3 colab/m2_tune.py $C $M $M/start --steps 0 --drop ${DROP:-through,sky,dup,unseen} --zones 0 --workers 4 > /content/c2m_start_$NAME.log 2>&1
+  python3 colab/m2_tune.py $C $M $M/tune --steps ${STEPS:-4000} --eval_every 1000 --prune_every 1000 --drop ${DROP:-through,sky,dup,unseen} --zones 0 \
     --lr_means 0 --lr_geo 0 --lr_col 0 --lr_opac 2e-2 --opac_decay 0.05 --batch 4 --workers 10 ${EXTRA:-} > /content/c2m_tune_$NAME.log 2>&1 || { echo TUNE_FAILED; exit 1; }
   rclone copy $M/tune gd:work/c2/m_$NAME/tune/ -q 2>&1 | q
   mkdir -p $M/panel

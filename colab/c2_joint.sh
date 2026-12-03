@@ -6,7 +6,7 @@ set -a; . /content/code/vm.env; set +a
 NAME=${NAME:-toyo_c2}; M=/content/c2/m_$NAME; J=$M/joint
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 { cd /content/code; C=$M/cfg.json
-  python3 colab/m2_tune.py $C $M $J --steps ${STEPS:-8000} --eval_every 2000 --prune_every 1000 --drop through --zones 0 \
+  python3 colab/m2_tune.py $C $M $J --steps ${STEPS:-8000} --eval_every 2000 --prune_every 1000 --drop ${DROP:-through,sky,dup,unseen} --zones 0 \
     --densify 0.6 --cap 1.0 --lr_means 5e-5 --lr_opac 2e-2 --opac_decay 0.1 --batch 2 --workers 10 ${EXTRA:-} > /content/c2j_tune_$NAME.log 2>&1 || { echo JOINT_FAILED; tail -20 /content/c2j_tune_$NAME.log; exit 1; }
   rclone copy $J gd:work/c2/m_$NAME/joint/ --exclude "ckpt*" -q 2>&1 | grep -v client_id
   mkdir -p $J/panel $J/sup
