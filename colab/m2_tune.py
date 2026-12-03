@@ -31,6 +31,8 @@ ap.add_argument("--lr_means", type=float, default=2e-5, help="metres; decays x0.
 ap.add_argument("--lr_geo", type=float, default=0.2, help="scale and rotation rates, x 3DGS defaults")
 ap.add_argument("--lr_col", type=float, default=0.4, help="colour rates, x 3DGS defaults")
 ap.add_argument("--lr_opac", type=float, default=5e-2)
+ap.add_argument("--opac_decay", type=float, default=1.0, help="opacity rate falls to this fraction over the run")
+ap.add_argument("--batch", type=int, default=1, help="views per optimizer step")
 ap.add_argument("--lam_sky", type=float, default=0.1)
 ap.add_argument("--sat", type=float, default=0.96, help="interior views: ignore pixels brighter than this in all channels "
                 "(blown-out windows say nothing about what is outside; the exterior part shows it); 0 = off")
@@ -42,10 +44,19 @@ ap.add_argument("--zones", type=int, default=1, help="exterior views ignore pixe
 ap.add_argument("--freeze", type=int, default=0, help="also give exterior views no gradient on interior Gaussians (this also "
                 "stops their sky loss from clearing interior parts' floaters just outside the windows, hence off)")
 ap.add_argument("--asym", type=int, default=0)
+ap.add_argument("--teacher", type=float, default=0.0, help="weight of: in each view, the viewed part's own Gaussians alone "
+                "must still render as they did at the start (all pixels, windows included), so the tune removes other parts' "
+                "Gaussians instead of thinning a part's own surfaces")
+ap.add_argument("--binarize", type=float, default=0.0, help="at the end, Gaussians whose opacity fell below this fraction of "
+                "their start opacity are dropped and all others get their start opacity back (no half-faded layers); "
+                "writes scene_bin.ply next to scene.ply")
+ap.add_argument("--parts", default="", help="merge only these parts (comma list of names; default all): the others are "
+                "left out entirely and never carve the kept ones")
 ap.add_argument("--init_ply", default="", help="start from this merged-frame PLY instead of the parts")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
 cfg = json.load(open(a.config)); P = cfg["parts"]; K = len(P)
+USE = [k for k, p in enumerate(P) if not a.parts or p["name"] in a.parts.split(",")]
 log = lambda *x: print(time.strftime("%H:%M:%S"), *x, flush=True)
 torch.manual_seed(0)
 
@@ -86,6 +97,7 @@ else:
         own = lambda X: X[np.arange(N), pid0]
         own_vis, own_d = own(vis), own(dvis)
         other = np.ones((N, K), bool); other[np.arange(N), pid0] = False
+        other[:, [k for k in range(K) if k not in USE]] = False
         # --asym: interior cameras never remove an exterior part's Gaussians (tried: it also kept the exterior part's
         # clutter inside the corridors; merge2.py sweep --sat, which ignores blown-out windows, is the better fix).
         if a.asym:
@@ -98,6 +110,7 @@ else:
         for r in rules:
             m = R[r](); log("drop", r, int((m & ~drop).sum())); drop |= m
         del S, vis, pas, agr, sky, dpas, dagr, dvis
+    drop |= ~np.isin(pid0, USE)
     A = A[~drop]; pid0 = pid0[~drop]; zone0 = zone0[~drop]
 log("start Gaussians", len(A))
 T = lambda x: torch.tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
@@ -106,6 +119,7 @@ params = torch.nn.ParameterDict({
     "sh0": T(A[:, 3:6])[:, None], "shN": T(A[:, 6:51]).reshape(-1, 3, 15).transpose(1, 2).contiguous()})
 del A
 PID = torch.tensor(pid0, device=dev); ZONE = torch.tensor(zone0, device=dev)
+OPAC0 = params["opac"].detach().clone()  # start opacities (teacher, binarize)
 # Fine-tuning rates: geometry and colour move little (the parts are already sharp; larger rates blurred them by 2 dB in
 # 5000 steps), opacity moves fast so floaters and the clutter in other parts' space can fade.
 LR = {"means": a.lr_means, "scales": a.lr_geo * 5e-3, "quats": a.lr_geo * 1e-3, "opac": a.lr_opac,
@@ -116,6 +130,7 @@ opt = make_opt()
 # ------------------------------------------------------------------------------------------------------------- data
 train, hold = [], []
 for k, p in enumerate(P):
+    if k not in USE: continue
     md = "masks_seg" if os.path.exists(os.path.join(p["data"], "masks_seg", "_sheet.jpg")) else "masks_train"  # sheet = finished
     for f in json.load(open(os.path.join(p["data"], "scene.json")))["frames"]:
         W = transform_w2c(f["w2c"], p["sim3"])
@@ -191,6 +206,7 @@ def evaluate(tag, alone=False):
     """Holdout PSNR per part on kept pixels; sky_alpha = mean alpha over sky pixels (splats in the sky are floaters)."""
     res = {}
     for k, p in enumerate(P):
+        if k not in USE: continue
         hs = [e for e in hold if e[0] == k][::4]; ps, pc, sa = [], [], []
         for _, ip, mp, W, Kp, w, h in hs:
             gt = T(np.asarray(Image.open(ip).convert("RGB"), np.float32) / 255)
@@ -214,8 +230,8 @@ def prune(th):
     global PID
     for n in list(params.keys()):
         params[n] = torch.nn.Parameter(params[n].detach()[keep])
-    global ZONE
-    PID = PID[keep]; ZONE = ZONE[keep]
+    global ZONE, OPAC0
+    PID = PID[keep]; ZONE = ZONE[keep]; OPAC0 = OPAC0[keep]
     st = {n: opt[n].state_dict() for n in opt}; opt = make_opt()
     for n in opt:  # carry Adam moments over for the kept Gaussians
         s = st[n]["state"].get(0)
@@ -241,44 +257,58 @@ def save(name):
 
 hist = {"alone": evaluate("alone", alone=True)} if not a.init_ply else {}
 hist["start"] = evaluate("start")
-if a.steps == 0:  # evaluate a start only
+if a.steps == 0:  # evaluate a start only (and keep it as start.ply, e.g. for m2_decomp / m2_cmp)
+    save("start.ply")
     json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1); sys.exit(0)
 t0 = time.time(); run = {"l1": 0.0, "sky": 0.0, "n": 0}
 for step in range(1, a.steps + 1):
     fr = step / a.steps
     for g in opt["means"].param_groups: g["lr"] = a.lr_means * 0.01 ** fr
-    j, im, m = next(dl)
-    k, ip, mp, W, Kp, w, h = train[j]
-    gt = im.to(dev, non_blocking=True).float() / 255; m = m.to(dev)
-    keep, skym = split_mask(m, gt, not P[k].get("exterior"))
-    bg = torch.rand(3, device=dev)
-    ext = bool(P[k].get("exterior")) and bool(ZONE.any())
-    pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale, frozen=ZONE if ext and a.freeze else None)
-    if ext:  # leave out pixels that look into the building
-        with torch.no_grad():
-            fx, fy, cx, cy = (v / a.scale for v in Kp)
-            Km = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
-            zc = torch.zeros(len(ZONE), 3, device=dev); zc[:, 0] = ZONE.float()
-            zi, _, _ = rasterization(params["means"], F.normalize(params["quats"], dim=1), torch.exp(params["scales"]),
-                                     torch.sigmoid(params["opac"]), zc, torch.tensor(W, dtype=torch.float32, device=dev)[None],
-                                     Km, w // a.scale, h // a.scale)
-            keep = keep & (zi[0, ..., 0] < 0.5 * al.detach().clamp(min=1e-3))
-            run["ext_px"] = run.get("ext_px", 0.0) + float((zi[0, ..., 0] >= 0.5 * al.detach().clamp(min=1e-3)).float().mean())
-    if k > 0:
-        M = EYE + col[k]; pr = pr @ M[:, :3].T + M[:, 3]
-    kf = keep.float()[..., None]; nk = kf.sum().clamp(min=1)
-    l1 = ((pr - gt).abs() * kf).sum() / (3 * nk)
-    ss = 1 - (ssim_map(pr.permute(2, 0, 1), gt.permute(2, 0, 1)) * kf[..., 0]).sum() / nk
-    loss = 0.8 * l1 + 0.2 * ss
-    if skym.any():
-        ls = al[skym].mean(); loss = loss + a.lam_sky * ls; run["sky"] += float(ls)
-    loss.backward()
+    for g in opt["opac"].param_groups: g["lr"] = a.lr_opac * a.opac_decay ** fr
+    for _b in range(a.batch):  # views per optimizer step (single-view Adam steps random-walk the opacities)
+        j, im, m = next(dl)
+        k, ip, mp, W, Kp, w, h = train[j]
+        gt = im.to(dev, non_blocking=True).float() / 255; m = m.to(dev)
+        keep, skym = split_mask(m, gt, not P[k].get("exterior"))
+        bg = torch.rand(3, device=dev)
+        ext = bool(P[k].get("exterior")) and bool(ZONE.any())
+        pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale, frozen=ZONE if ext and a.freeze else None)
+        if ext:  # leave out pixels that look into the building
+            with torch.no_grad():
+                fx, fy, cx, cy = (v / a.scale for v in Kp)
+                Km = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
+                zc = torch.zeros(len(ZONE), 3, device=dev); zc[:, 0] = ZONE.float()
+                zi, _, _ = rasterization(params["means"], F.normalize(params["quats"], dim=1), torch.exp(params["scales"]),
+                                         torch.sigmoid(params["opac"]), zc, torch.tensor(W, dtype=torch.float32, device=dev)[None],
+                                         Km, w // a.scale, h // a.scale)
+                keep = keep & (zi[0, ..., 0] < 0.5 * al.detach().clamp(min=1e-3))
+                run["ext_px"] = run.get("ext_px", 0.0) + float((zi[0, ..., 0] >= 0.5 * al.detach().clamp(min=1e-3)).float().mean())
+        if a.teacher > 0:  # the viewed part alone, now vs at the start
+            own = PID == k; mt = torch.ones_like(keep)
+            if ext: mt = zi[0, ..., 0] < 0.5 * al.detach().clamp(min=1e-3)
+            po, ao = render(W, Kp, w, h, scale=a.scale, sel=own)
+            with torch.no_grad():
+                o_now = params["opac"].data[own].clone(); params["opac"].data[own] = OPAC0[own]
+                pt, at = render(W, Kp, w, h, scale=a.scale, sel=own); params["opac"].data[own] = o_now
+            lt = ((po - pt).abs().mean(-1) + (ao - at).abs())[mt].mean()
+            run["teach"] = run.get("teach", 0.0) + float(lt)
+        if k > 0:
+            M = EYE + col[k]; pr = pr @ M[:, :3].T + M[:, 3]
+        kf = keep.float()[..., None]; nk = kf.sum().clamp(min=1)
+        l1 = ((pr - gt).abs() * kf).sum() / (3 * nk)
+        ss = 1 - (ssim_map(pr.permute(2, 0, 1), gt.permute(2, 0, 1)) * kf[..., 0]).sum() / nk
+        loss = 0.8 * l1 + 0.2 * ss
+        if a.teacher > 0: loss = loss + a.teacher * lt
+        if skym.any():
+            ls = al[skym].mean(); loss = loss + a.lam_sky * ls; run["sky"] += float(ls)
+        (loss / a.batch).backward()
+        run["l1"] += float(l1); run["n"] += 1
     for o in list(opt.values()) + [opt_col]: o.step(); o.zero_grad(set_to_none=True)
-    run["l1"] += float(l1); run["n"] += 1
     if step % 500 == 0:
         el = time.time() - t0
         log(f"step {step}/{a.steps} l1 {run['l1'] / run['n']:.4f} sky {run['sky'] / run['n']:.4f} "
             f"n {len(params['means'])} {step / el:.2f} it/s eta {el / step * (a.steps - step) / 60:.0f} min")
+        if "teach" in run: log(f"  teacher {run['teach'] / run['n']:.4f}")
         if "ext_px" in run: log(f"  exterior pixels looking inside: {run['ext_px'] / run['n']:.3f} per step")
         run = {"l1": 0.0, "sky": 0.0, "n": 0}
     if step % a.prune_every == 0 and step < a.steps: prune(a.prune)
@@ -287,6 +317,14 @@ for step in range(1, a.steps + 1):
         if step < a.steps: save("ckpt.ply"); log("saved ckpt.ply at step", step)
 prune(a.prune)
 X = save("scene.ply")
-hist["final"] = evaluate("final"); hist["n"] = len(X); hist["args"] = vars(a); hist["colour"] = col.detach().cpu().tolist()
+hist["final"] = evaluate("final"); hist["n"] = len(X)
+if a.binarize > 0:
+    with torch.no_grad():
+        r = torch.sigmoid(params["opac"]) / torch.sigmoid(OPAC0); kb = r >= a.binarize
+        log("binarize: drop", int((~kb).sum()), "restore", int(kb.sum()))
+        params["opac"].data = OPAC0.clone(); prune_mask = kb
+        for n in list(params.keys()): params[n] = torch.nn.Parameter(params[n].detach()[prune_mask])
+        PID = PID[prune_mask]; ZONE = ZONE[prune_mask]; OPAC0 = OPAC0[prune_mask]
+    Xb = save("scene_bin.ply"); hist["bin"] = evaluate("bin"); hist["n_bin"] = len(Xb); hist["args"] = vars(a); hist["colour"] = col.detach().cpu().tolist()
 json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1)
 log("TUNE_DONE", len(X))
