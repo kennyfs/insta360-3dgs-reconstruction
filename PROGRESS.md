@@ -132,3 +132,11 @@ Toyosato 的歷史紀錄搬到 `docs/toyosato/`。
 - 隱私：使用者親自看過飛行影片、截圖和網頁，確認沒有問題。
 - 21:24 **公開部署** https://kaigake-3dgs.pages.dev （只放 s4，3 個 SOG 分檔共 40 MB）。
 - 21:50 使用者用手機開公開網頁：非常卡。留給之後處理（可能由豊郷那邊一起處理）。下一步的候選：豊郷那邊都完成並部署後，再考慮把 photos.tar（266 張手機照片）納入鎌掛的重建。目前暫停，等使用者指示。
+
+## 2026-12-03 viewer 更新、/tmp 與 Drive 整理
+- 使用者指示：發布新版 viewer（處理手機卡頓），場景不變。採用豊郷分支 ffeede6 的 viewer：畫質選項（省電／標準／高畫質）、只在畫面變動時繪製、移動中降低解析度、手機的 LoD 調整、可選的碰撞（鎌掛沒有碰撞資料，所以選項不顯示）。保留鎌掛的標題與場景名稱，部署到 https://kaigake-3dgs.pages.dev （BUILD 12030255，所有檔案都回 200）。這次沒有在 GPU 上實際渲染檢查，因為同一份 viewer 豊郷那邊已在用。
+- 使用者指示：/tmp 可能被清掉，要能從 Drive 還原；Drive 上沒用的刪掉。
+  - 只存在 /tmp 的東西打包上傳 `work/kai/state/`，Drive 上的 md5 已核對：最終 SfM（模型＋資料庫）5.8 GB；偵測結果、train_v2、補幀定位、房間遮罩、網站檔案等 58 MB。
+  - 新增 `scripts/kai_backup.sh`、`scripts/kai_restore.sh`、`scripts/requirements_ws.txt`。還原 state 包的測試和現有檔案一致。清單在 HANDOFF「Kaigake: what lives where」。
+  - Drive 刪除約 12 GB（進垃圾桶）：smoke／子集／v1 只留小的統計與設定檔，v3 的 checkpoint、渲染圖與原始 PLY，s4 的 gsplat 轉檔 checkpoint、pruned_4.0、重複的 run.ply。保留 s4 的 run.tar（可續訓）。豊郷那邊確認沒有用到這些檔案。
+  - 本機 84 → 34 GB：刪掉舊資料庫、舊模型、舊遮罩、傳輸用的 tar 和副本；保留目前的工作集（影像、最終 SfM、原始影片）。
