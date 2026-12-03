@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Straighten a part's scale drift along a corridor with the window bays of a facade (merged frame).
+
+A corridor reconstructed from one walk can drift in scale along the walk: the 2F corridor (g2d) has a window period of
+2.43 m in its left half and 2.40 m in its right half, while on the same facade the 1F corridor (f1d, the merged frame's
+reference) shows 2.50 m and the exterior 2.47 m. A similarity cannot remove a drift, so this maps the part along the
+corridor axis u with a smooth monotone u' = f(u) + du, and shifts it across the corridor by dv:
+  - f: stretch per segment = the named part's window period there / this part's (autocorrelation of the density of small
+    opaque Gaussians in a slab along the window wall at window height), linear between segment centres, integrated.
+  - du: cross-correlation of the warped window profile with --ref's where both have the facade (--overlap).
+  - dv: mean offset of the two corridor walls (density peaks across the corridor) against --ref's.
+Heights, rotations and sizes are left alone (a stretch of a few % along u). Writes the warped part as a merged-frame PLY,
+a scene dir (scene.json with warped merged-frame cameras; everything else linked) and a config with that part at sim3 = I.
+Usage: m2_warp.py CONFIG.json OUT_DIR [--part g2d --ref f1d --angle 24 --seg U0,U1:PART ... --z PART=z0,z1 ...] [--ply P]
+"""
+import argparse, json, os, sys
+import numpy as np
+from scipy.ndimage import gaussian_filter1d
+from scipy.signal import find_peaks
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
+from gs_xform import read_ply, write_ply, transform_gaussians, transform_w2c  # noqa: E402
+ap = argparse.ArgumentParser(); ap.add_argument("config"); ap.add_argument("out")
+ap.add_argument("--part", default="g2d"); ap.add_argument("--ref", default="f1d"); ap.add_argument("--angle", type=float, default=24.0)
+ap.add_argument("--wall", default="8.8,10.95", help="v range of a slab holding the window wall (both parts', and the exterior's face)")
+ap.add_argument("--u", default="-92,-15", help="u range of the corridor")
+ap.add_argument("--seg", nargs="+", default=["-90,-58:x1sky2", "-56,-18:f1d"],
+                help="U0,U1:PART: over U0..U1 this part's window period is scaled to PART's")
+ap.add_argument("--overlap", default="-56,-18", help="u range where the part and --ref share the facade (shift along u)")
+ap.add_argument("--across", default="8.5,14.5", help="v range holding both corridor walls (shift across)")
+ap.add_argument("--z", nargs="*", default=["g2d=1.0,2.8", "f1d=-2.4,-0.6", "x1sky2=-2.6,3.2"], help="PART=z0,z1 window height band")
+ap.add_argument("--ply", default="", help="PLY to warp instead of the config's (same coordinates, e.g. a retrained part)")
+a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
+cfg = json.load(open(a.config)); P = {p["name"]: p for p in cfg["parts"]}
+th = np.radians(a.angle); R2 = np.array([[np.cos(th), np.sin(th)], [-np.sin(th), np.cos(th)]])
+rot = lambda X: np.c_[X[:, :2] @ R2.T, X[:, 2]]; unrot = lambda U: np.c_[U[:, :2] @ R2, U[:, 2]]
+zr = {s.split("=")[0]: tuple(map(float, s.split("=")[1].split(","))) for s in a.z}
+v0, v1 = map(float, a.wall.split(",")); u0, u1 = map(float, a.u.split(",")); ol = tuple(map(float, a.overlap.split(",")))
+
+
+def surf(A):  # small opaque Gaussians (surfaces), building axes
+    keep = (1 / (1 + np.exp(-A[:, 51])) > 0.3) & (np.exp(A[:, 52:55]).max(1) < 0.15)
+    return rot(A[keep, :3])
+
+
+def sel(U, name, lo, hi, vv):
+    z0, z1 = zr[name]
+    return U[(U[:, 1] > vv[0]) & (U[:, 1] < vv[1]) & (U[:, 2] > z0) & (U[:, 2] < z1) & (U[:, 0] > lo) & (U[:, 0] < hi)]
+
+
+def zprof(x, lo, hi, b=0.02, sm=2):
+    h = gaussian_filter1d(np.histogram(x, bins=np.arange(lo, hi + b, b))[0].astype(float), sm)
+    return (h - h.mean()) / (h.std() + 1e-9)
+
+
+def period(U, name, lo, hi):  # autocorrelation peak between 1.5 and 4 m, parabolic refinement
+    h = zprof(sel(U, name, lo, hi, (v0, v1))[:, 0], lo, hi, 0.05, 1); ac = np.correlate(h, h, "full")[len(h) - 1:] / len(h)
+    lag = np.arange(len(ac)) * 0.05; j = np.argmax(np.where((lag > 1.5) & (lag < 4), ac, -1e9))
+    y0, y1, y2 = ac[j - 1:j + 2]; return (j + 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2 + 1e-12)) * 0.05, float(ac[j])
+
+
+load = lambda n: transform_gaussians(read_ply(P[n]["ply"])[2], P[n]["sim3"])
+hd, _, A = read_ply(a.ply or P[a.part]["ply"]); A = transform_gaussians(A, P[a.part]["sim3"])
+Up = surf(A); Ur = surf(load(a.ref)); other = {a.ref: Ur}
+segs = []
+for sg in a.seg:
+    rng, tgt = sg.split(":"); lo, hi = map(float, rng.split(","))
+    if tgt not in other: other[tgt] = surf(load(tgt))
+    pt, qt = period(other[tgt], tgt, lo, hi); pp, qp = period(Up, a.part, lo, hi); segs.append(((lo + hi) / 2, pt / pp))
+    print(f"segment {lo:.0f},{hi:.0f}: {tgt} period {pt:.4f} (ac {qt:.2f}), {a.part} {pp:.4f} (ac {qp:.2f}) -> stretch {pt / pp:.4f}", flush=True)
+segs.sort(); cu = np.array([x for x, _ in segs]); cs = np.array([y for _, y in segs])
+grid = np.arange(u0 - 10, u1 + 10, 0.05); st = np.interp(grid, cu, cs)
+F = np.concatenate([[0], np.cumsum((st[1:] + st[:-1]) / 2 * 0.05)]); uc = (u0 + u1) / 2; F += uc - np.interp(uc, grid, F)
+fmap = lambda u: np.interp(u, grid, F)
+# shift along u: the warped window profile onto the reference's over the overlap
+hr = zprof(sel(Ur, a.ref, *ol, (v0, v1))[:, 0], *ol)
+Uw = Up.copy(); Uw[:, 0] = fmap(Uw[:, 0]); hw = zprof(sel(Uw, a.part, *ol, (v0, v1))[:, 0], *ol)
+cc = np.correlate(hr, hw, "full") / len(hr); lags = (np.arange(len(cc)) - (len(hr) - 1)) * 0.02
+ok = np.abs(lags) < 1.4; j = np.argmax(np.where(ok, cc, -1e9)); du = float(lags[j])
+far = ok & (np.abs(lags - du) > 0.6)
+print(f"shift along u {du:+.3f} m (corr {cc[j]:.3f}, best other {cc[far].max():.3f})", flush=True)
+# shift across: the two corridor walls
+vv = tuple(map(float, a.across.split(",")))
+
+
+def walls(U, name):
+    x = sel(U, name, *ol, vv)[:, 1]; e = np.arange(vv[0], vv[1] + 0.02, 0.02)
+    h = gaussian_filter1d(np.histogram(x, bins=e)[0].astype(float), 2); pk, _ = find_peaks(h, distance=75, prominence=0.2 * h.max())
+    return np.sort(e[pk[np.argsort(h[pk])[-2:]]] + 0.01)
+
+
+wr, wp = walls(Ur, a.ref), walls(Up, a.part); dv = float(np.mean(wr - wp))
+print(f"walls across: {a.ref} {np.round(wr, 3).tolist()}, {a.part} {np.round(wp, 3).tolist()} -> shift {dv:+.3f} m", flush=True)
+for uu in np.linspace(u0, u1, 6): print(f"  u {uu:7.1f} -> {fmap(uu) + du:7.2f} (moved {fmap(uu) + du - uu:+.2f} m)")
+
+
+def warp(X):  # merged-frame points
+    U = rot(X); U[:, 0] = fmap(U[:, 0]) + du; U[:, 1] += dv; return unrot(U)
+
+
+A[:, 0:3] = warp(A[:, 0:3]).astype(np.float32)
+write_ply(os.path.join(a.out, a.part + ".ply"), hd, A)
+src = P[a.part]["data"]; dst = os.path.join(a.out, "d_" + a.part); os.makedirs(dst, exist_ok=True)
+for sub in os.listdir(src):
+    if sub != "scene.json" and not os.path.lexists(os.path.join(dst, sub)): os.symlink(os.path.join(src, sub), os.path.join(dst, sub))
+sj = json.load(open(os.path.join(src, "scene.json")))
+for fr in sj["frames"]:
+    W = transform_w2c(fr["w2c"], P[a.part]["sim3"]); Rcw = W[:3, :3]; c = warp((-Rcw.T @ W[:3, 3])[None])[0]
+    W[:3, 3] = -Rcw @ c; fr["w2c"] = W.tolist()
+json.dump(sj, open(os.path.join(dst, "scene.json"), "w"))
+new = dict(P[a.part]); new.update(ply=os.path.join(a.out, a.part + ".ply"), data=dst, sim3=np.eye(4).tolist())
+cfg["parts"] = [new if p["name"] == a.part else p for p in cfg["parts"]]
+json.dump(cfg, open(os.path.join(a.out, "config.json"), "w"), indent=1)
+json.dump({"segments": segs, "du": du, "dv": dv, "angle": a.angle, "grid": [float(grid[0]), 0.05], "F": F.tolist()},
+          open(os.path.join(a.out, "warp.json"), "w"))
+print("WARP_DONE", flush=True)
