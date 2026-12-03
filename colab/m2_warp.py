@@ -112,7 +112,7 @@ else:
     segs.sort(); cu = np.array([x for x, _ in segs]); cs = np.array([y for _, y in segs])
     grid = np.arange(u0 - 10, u1 + 10, 0.05); st = np.interp(grid, cu, cs)
     F = np.concatenate([[0], np.cumsum((st[1:] + st[:-1]) / 2 * 0.05)]); uc = (u0 + u1) / 2; F += uc - np.interp(uc, grid, F)
-fmap = lambda u: np.interp(u, grid, F)
+fmap = lambda u: u + np.interp(u, grid, F - grid)  # beyond the grid: the end moves carry on (no collapse onto the grid edge)
 smap = lambda u: np.interp(u, grid, st) if a.iso else np.ones_like(u)
 sj = json.load(open(os.path.join(P[a.part]["data"], "scene.json")))
 S0 = SY @ np.array(P[a.part]["sim3"], float)  # part scene -> merged frame, turned
