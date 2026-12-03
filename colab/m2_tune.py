@@ -52,6 +52,10 @@ ap.add_argument("--binarize", type=float, default=0.0, help="at the end, Gaussia
                 "writes scene_bin.ply next to scene.ply")
 ap.add_argument("--parts", default="", help="merge only these parts (comma list of names; default all): the others are "
                 "left out entirely and never carve the kept ones")
+ap.add_argument("--densify", type=float, default=0.0, help="grow new Gaussians (gsplat DefaultStrategy: clone/split by view-space "
+                "gradient) during this fraction of the run; 0 = off (opacity/colour/geometry tune of the start only)")
+ap.add_argument("--grow_grad2d", type=float, default=0.0002)
+ap.add_argument("--cap", type=float, default=0.0, help="largest Gaussian axis (m) after every step; 0 = off")
 ap.add_argument("--init_ply", default="", help="start from this merged-frame PLY instead of the parts")
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True)
@@ -115,17 +119,34 @@ else:
 log("start Gaussians", len(A))
 T = lambda x: torch.tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
 params = torch.nn.ParameterDict({
-    "means": T(A[:, 0:3]), "scales": T(A[:, 52:55]), "quats": T(A[:, 55:59]), "opac": T(A[:, 51]),
+    "means": T(A[:, 0:3]), "scales": T(A[:, 52:55]), "quats": T(A[:, 55:59]), "opacities": T(A[:, 51]),
     "sh0": T(A[:, 3:6])[:, None], "shN": T(A[:, 6:51]).reshape(-1, 3, 15).transpose(1, 2).contiguous()})
 del A
 PID = torch.tensor(pid0, device=dev); ZONE = torch.tensor(zone0, device=dev)
-OPAC0 = params["opac"].detach().clone()  # start opacities (teacher, binarize)
+OPAC0 = params["opacities"].detach().clone()  # start opacities (teacher, binarize)
+strategy = None
+if a.densify > 0:  # per-Gaussian bookkeeping rides along in params (no optimizer) so clone/split/prune keep it aligned
+    from gsplat.strategy import DefaultStrategy
+    params["pid"] = torch.nn.Parameter(PID.float(), requires_grad=False)
+    params["zone"] = torch.nn.Parameter(ZONE.float(), requires_grad=False)
+    params["opac0"] = torch.nn.Parameter(OPAC0.clone(), requires_grad=False)
+    strategy = DefaultStrategy(refine_start_iter=200, refine_stop_iter=int(a.densify * a.steps), refine_every=100,
+                               reset_every=10 ** 9, grow_grad2d=a.grow_grad2d, prune_opa=a.prune)
+
+
+def sync():  # globals from the bookkept copies after the strategy changed the set of Gaussians
+    global PID, ZONE, OPAC0
+    if strategy is not None:
+        PID = params["pid"].detach().long(); ZONE = params["zone"].detach() > 0.5; OPAC0 = params["opac0"].detach()
 # Fine-tuning rates: geometry and colour move little (the parts are already sharp; larger rates blurred them by 2 dB in
 # 5000 steps), opacity moves fast so floaters and the clutter in other parts' space can fade.
-LR = {"means": a.lr_means, "scales": a.lr_geo * 5e-3, "quats": a.lr_geo * 1e-3, "opac": a.lr_opac,
+LR = {"means": a.lr_means, "scales": a.lr_geo * 5e-3, "quats": a.lr_geo * 1e-3, "opacities": a.lr_opac,
       "sh0": a.lr_col * 2.5e-3, "shN": a.lr_col * 2.5e-3 / 20}
-make_opt = lambda: {n: torch.optim.Adam([params[n]], lr=LR[n], eps=1e-15) for n in params}
+make_opt = lambda: {n: torch.optim.Adam([params[n]], lr=LR[n], eps=1e-15) for n in params if params[n].requires_grad}
 opt = make_opt()
+if strategy is not None:
+    strategy.check_sanity(params, opt); sstate = strategy.initialize_state(scene_scale=1.0)
+LAST_INFO = None
 
 # ------------------------------------------------------------------------------------------------------------- data
 train, hold = [], []
@@ -178,9 +199,11 @@ def render(W, Kp, w, h, bg=None, scale=1, sel=None, frozen=None):
     g = {n: (v if sel is None else v[sel]) for n, v in params.items()}
     if frozen is not None:  # these Gaussians are drawn but get no gradient from this view
         g = {n: torch.where(frozen.view(-1, *[1] * (v.dim() - 1)), v.detach(), v) for n, v in g.items()}
-    img, al, _ = rasterization(g["means"], F.normalize(g["quats"], dim=1), torch.exp(g["scales"]), torch.sigmoid(g["opac"]),
-                               torch.cat([g["sh0"], g["shN"]], 1), torch.tensor(W, dtype=torch.float32, device=dev)[None],
-                               Km, w // scale, h // scale, sh_degree=3)
+    global LAST_INFO
+    img, al, info = rasterization(g["means"], F.normalize(g["quats"], dim=1), torch.exp(g["scales"]), torch.sigmoid(g["opacities"]),
+                                  torch.cat([g["sh0"], g["shN"]], 1), torch.tensor(W, dtype=torch.float32, device=dev)[None],
+                                  Km, w // scale, h // scale, sh_degree=3, packed=False)
+    if sel is None and frozen is None: LAST_INFO = info
     img, al = img[0], al[0]
     if bg is not None: img = img + (1 - al) * bg
     return img, al[..., 0]
@@ -225,11 +248,11 @@ def evaluate(tag, alone=False):
 
 def prune(th):
     global opt
-    keep = torch.sigmoid(params["opac"]).detach() > th
+    keep = torch.sigmoid(params["opacities"]).detach() > th
     if keep.all(): return
     global PID
     for n in list(params.keys()):
-        params[n] = torch.nn.Parameter(params[n].detach()[keep])
+        params[n] = torch.nn.Parameter(params[n].detach()[keep], requires_grad=params[n].requires_grad)
     global ZONE, OPAC0
     PID = PID[keep]; ZONE = ZONE[keep]; OPAC0 = OPAC0[keep]
     st = {n: opt[n].state_dict() for n in opt}; opt = make_opt()
@@ -248,7 +271,7 @@ def save(name):
     """Write the current Gaussians as a PLY (merged frame); also used as a checkpoint to restart from (--init_ply)."""
     with torch.no_grad():
         q = F.normalize(params["quats"], dim=1)
-        X = torch.cat([params["means"], params["sh0"][:, 0], params["shN"].transpose(1, 2).reshape(-1, 45), params["opac"][:, None],
+        X = torch.cat([params["means"], params["sh0"][:, 0], params["shN"].transpose(1, 2).reshape(-1, 45), params["opacities"][:, None],
                        params["scales"], q], 1).cpu().numpy()
     write_ply(os.path.join(a.out, name + ".tmp"), hd, X); os.replace(os.path.join(a.out, name + ".tmp"), os.path.join(a.out, name))
     np.save(os.path.join(a.out, name + ".zone.npy"), ZONE.cpu().numpy())
@@ -264,7 +287,8 @@ t0 = time.time(); run = {"l1": 0.0, "sky": 0.0, "n": 0}
 for step in range(1, a.steps + 1):
     fr = step / a.steps
     for g in opt["means"].param_groups: g["lr"] = a.lr_means * 0.01 ** fr
-    for g in opt["opac"].param_groups: g["lr"] = a.lr_opac * a.opac_decay ** fr
+    for g in opt["opacities"].param_groups: g["lr"] = a.lr_opac * a.opac_decay ** fr
+    infos = []
     for _b in range(a.batch):  # views per optimizer step (single-view Adam steps random-walk the opacities)
         j, im, m = next(dl)
         k, ip, mp, W, Kp, w, h = train[j]
@@ -273,13 +297,15 @@ for step in range(1, a.steps + 1):
         bg = torch.rand(3, device=dev)
         ext = bool(P[k].get("exterior")) and bool(ZONE.any())
         pr, al = render(W, Kp, w, h, bg=bg, scale=a.scale, frozen=ZONE if ext and a.freeze else None)
+        if strategy is not None:
+            strategy.step_pre_backward(params, opt, sstate, step, LAST_INFO); infos.append(LAST_INFO)
         if ext:  # leave out pixels that look into the building
             with torch.no_grad():
                 fx, fy, cx, cy = (v / a.scale for v in Kp)
                 Km = torch.tensor([[fx, 0, cx], [0, fy, cy], [0, 0, 1]], dtype=torch.float32, device=dev)[None]
                 zc = torch.zeros(len(ZONE), 3, device=dev); zc[:, 0] = ZONE.float()
                 zi, _, _ = rasterization(params["means"], F.normalize(params["quats"], dim=1), torch.exp(params["scales"]),
-                                         torch.sigmoid(params["opac"]), zc, torch.tensor(W, dtype=torch.float32, device=dev)[None],
+                                         torch.sigmoid(params["opacities"]), zc, torch.tensor(W, dtype=torch.float32, device=dev)[None],
                                          Km, w // a.scale, h // a.scale)
                 keep = keep & (zi[0, ..., 0] < 0.5 * al.detach().clamp(min=1e-3))
                 run["ext_px"] = run.get("ext_px", 0.0) + float((zi[0, ..., 0] >= 0.5 * al.detach().clamp(min=1e-3)).float().mean())
@@ -288,8 +314,8 @@ for step in range(1, a.steps + 1):
             if ext: mt = zi[0, ..., 0] < 0.5 * al.detach().clamp(min=1e-3)
             po, ao = render(W, Kp, w, h, scale=a.scale, sel=own)
             with torch.no_grad():
-                o_now = params["opac"].data[own].clone(); params["opac"].data[own] = OPAC0[own]
-                pt, at = render(W, Kp, w, h, scale=a.scale, sel=own); params["opac"].data[own] = o_now
+                o_now = params["opacities"].data[own].clone(); params["opacities"].data[own] = OPAC0[own]
+                pt, at = render(W, Kp, w, h, scale=a.scale, sel=own); params["opacities"].data[own] = o_now
             lt = ((po - pt).abs().mean(-1) + (ao - at).abs())[mt].mean()
             run["teach"] = run.get("teach", 0.0) + float(lt)
         if k > 0:
@@ -304,6 +330,11 @@ for step in range(1, a.steps + 1):
         (loss / a.batch).backward()
         run["l1"] += float(l1); run["n"] += 1
     for o in list(opt.values()) + [opt_col]: o.step(); o.zero_grad(set_to_none=True)
+    if strategy is not None:
+        for info in infos[:-1]: strategy._update_state(params, sstate, info, packed=False)
+        strategy.step_post_backward(params, opt, sstate, step, infos[-1], packed=False); sync()
+    if a.cap > 0:
+        with torch.no_grad(): params["scales"].clamp_(max=math.log(a.cap))
     if step % 500 == 0:
         el = time.time() - t0
         log(f"step {step}/{a.steps} l1 {run['l1'] / run['n']:.4f} sky {run['sky'] / run['n']:.4f} "
@@ -311,7 +342,7 @@ for step in range(1, a.steps + 1):
         if "teach" in run: log(f"  teacher {run['teach'] / run['n']:.4f}")
         if "ext_px" in run: log(f"  exterior pixels looking inside: {run['ext_px'] / run['n']:.3f} per step")
         run = {"l1": 0.0, "sky": 0.0, "n": 0}
-    if step % a.prune_every == 0 and step < a.steps: prune(a.prune)
+    if step % a.prune_every == 0 and step < a.steps and (strategy is None or step > a.densify * a.steps): prune(a.prune)
     if step % a.eval_every == 0 or step == a.steps:
         hist[str(step)] = evaluate(step); json.dump(hist, open(os.path.join(a.out, "tune_eval.json"), "w"), indent=1)
         if step < a.steps: save("ckpt.ply"); log("saved ckpt.ply at step", step)
@@ -320,9 +351,9 @@ X = save("scene.ply")
 hist["final"] = evaluate("final"); hist["n"] = len(X)
 if a.binarize > 0:
     with torch.no_grad():
-        r = torch.sigmoid(params["opac"]) / torch.sigmoid(OPAC0); kb = r >= a.binarize
+        r = torch.sigmoid(params["opacities"]) / torch.sigmoid(OPAC0); kb = r >= a.binarize
         log("binarize: drop", int((~kb).sum()), "restore", int(kb.sum()))
-        params["opac"].data = OPAC0.clone(); prune_mask = kb
+        params["opacities"].data = OPAC0.clone(); prune_mask = kb
         for n in list(params.keys()): params[n] = torch.nn.Parameter(params[n].detach()[prune_mask])
         PID = PID[prune_mask]; ZONE = ZONE[prune_mask]; OPAC0 = OPAC0[prune_mask]
     Xb = save("scene_bin.ply"); hist["bin"] = evaluate("bin"); hist["n_bin"] = len(Xb); hist["args"] = vars(a); hist["colour"] = col.detach().cpu().tolist()

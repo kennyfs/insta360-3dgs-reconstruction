@@ -12,7 +12,7 @@ capped, until its small Gaussians carry those surfaces themselves.
   - gsplat DefaultStrategy (clone/split by view-space gradient, prune by opacity), no opacity resets.
   - Region rules (building axes u, v, z at --angle): Gaussians centred in a --drop box (space another part owns, e.g. the
     exterior inside the 3F rooms) or outside every --keep box are removed at the start and after every refinement.
-Usage: m2_compact.py CONFIG.json PART OUT_DIR [--steps 12000] [--cap 1.0] [--ply START.ply] [--drop u0,u1,v0,v1,z0,z1 ...]
+Usage: m2_compact.py CONFIG.json PART OUT_DIR [--steps 12000] [--cap 1.0] [--ply START.ply] [--drop=u0,u1,v0,v1,z0,z1 ...]
        -> OUT_DIR/PART.ply, compact.json
 """
 import argparse, json, math, os, sys, time
@@ -39,8 +39,8 @@ ap.add_argument("--lam_sky", type=float, default=0.1)
 ap.add_argument("--eval_every", type=int, default=3000)
 ap.add_argument("--workers", type=int, default=6)
 ap.add_argument("--ply", default="", help="start from this PLY (the part's own coordinates, as the config's ply)")
-ap.add_argument("--drop", nargs="*", default=[], help="u0,u1,v0,v1,z0,z1 boxes (building axes) the part may not fill")
-ap.add_argument("--keep", nargs="*", default=[], help="if given, the part may only fill these boxes")
+ap.add_argument("--drop", action="append", default=[], help="u0,u1,v0,v1,z0,z1 box (building axes) the part may not fill; repeat per box, written --drop=BOX (boxes start with a minus sign)")
+ap.add_argument("--keep", action="append", default=[], help="if given, the part may only fill these boxes (--keep=BOX, repeat)")
 ap.add_argument("--angle", type=float, default=24.0)
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True); torch.manual_seed(0)
