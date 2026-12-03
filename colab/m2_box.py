@@ -2,9 +2,7 @@
 """Library benchmark: how much of the library's interior other parts draw, in merged models.
 
 The library (m0c08) stands apart from every other part, so a good merge draws its interior from its own Gaussians only.
-Volume: the two-storey block with the spiral stairs (library cameras inside --region), one box per storey (split at
---split in height), each aligned with the building's walls and spanning the 2nd-98th percentile of that storey's cameras
-(cameras walk inside the walls, so the boxes stay inside), --below under and --above over them.
+Volume: the two-storey block with the spiral stairs, one box per storey (--boxes), aligned with the building's walls.
 Measures: other parts' Gaussians with their centre in the boxes (count, opacity, opacity x area shares), and view_other:
 in the library's holdout views, on pixels whose surface (library alone, small Gaussians only) lies in the boxes, the share
 of the merged picture drawn by other parts. Writes box.png (top view and two elevations in building axes) to check the boxes.
@@ -21,7 +19,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from gs_xform import read_ply, transform_gaussians, transform_w2c  # noqa: E402
 ap = argparse.ArgumentParser(); ap.add_argument("config"); ap.add_argument("out"); ap.add_argument("models", nargs="*")
 ap.add_argument("--part", default="m0c08"); ap.add_argument("--region", default="-102,-92,-68,-58")
-ap.add_argument("--boxes", default="", help="boxes in building axes instead: 'name:u0,u1,v0,v1,z0,z1;...'")
+ap.add_argument("--boxes", default="1F:-117.9,-112.0,-15.8,-12.0,-3.1,-1.0;2F:-117.9,-112.0,-15.8,-12.0,-0.3,1.3",
+                help="boxes in building axes (u, v along the walls, z up): 'name:u0,u1,v0,v1,z0,z1;...'. The default, checked "
+                "by eye on box.png, is the spiral-stair block, one box per storey, 0.3-0.5 m inside its walls and floors. "
+                "An empty value derives boxes from the library cameras in --region (split at --split in height) instead")
 ap.add_argument("--plot_only", action="store_true")
 ap.add_argument("--split", type=float, default=-1.0); ap.add_argument("--every", type=int, default=4, help="holdout views: every n-th")
 ap.add_argument("--below", type=float, default=1.0); ap.add_argument("--above", type=float, default=0.3)
