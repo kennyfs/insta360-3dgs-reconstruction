@@ -10,7 +10,10 @@ capped, until its small Gaussians carry those surfaces themselves.
   - Loss as in m2_tune: 0.8 L1 + 0.2 D-SSIM on kept pixels, random background, alpha -> 0 on sky pixels,
     interior views ignore blown-out pixels. --batch views per step (single-view Adam steps random-walk opacities).
   - gsplat DefaultStrategy (clone/split by view-space gradient, prune by opacity), no opacity resets.
-Usage: m2_compact.py CONFIG.json PART OUT_DIR [--steps 12000] [--cap 1.0]  -> OUT_DIR/PART.ply, compact.json
+  - Region rules (building axes u, v, z at --angle): Gaussians centred in a --drop box (space another part owns, e.g. the
+    exterior inside the 3F rooms) or outside every --keep box are removed at the start and after every refinement.
+Usage: m2_compact.py CONFIG.json PART OUT_DIR [--steps 12000] [--cap 1.0] [--ply START.ply] [--drop u0,u1,v0,v1,z0,z1 ...]
+       -> OUT_DIR/PART.ply, compact.json
 """
 import argparse, json, math, os, sys, time
 import numpy as np, torch
@@ -18,6 +21,7 @@ import torch.nn.functional as F
 from PIL import Image
 from gsplat import rasterization
 from gsplat.strategy import DefaultStrategy
+from gsplat.strategy.ops import remove as gs_remove
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 from gs_xform import read_ply, write_ply, transform_gaussians, transform_w2c  # noqa: E402
@@ -34,12 +38,29 @@ ap.add_argument("--sat", type=float, default=0.96)
 ap.add_argument("--lam_sky", type=float, default=0.1)
 ap.add_argument("--eval_every", type=int, default=3000)
 ap.add_argument("--workers", type=int, default=6)
+ap.add_argument("--ply", default="", help="start from this PLY (the part's own coordinates, as the config's ply)")
+ap.add_argument("--drop", nargs="*", default=[], help="u0,u1,v0,v1,z0,z1 boxes (building axes) the part may not fill")
+ap.add_argument("--keep", nargs="*", default=[], help="if given, the part may only fill these boxes")
+ap.add_argument("--angle", type=float, default=24.0)
 a = ap.parse_args()
 dev = "cuda"; os.makedirs(a.out, exist_ok=True); torch.manual_seed(0)
 log = lambda *x: print(time.strftime("%H:%M:%S"), *x, flush=True)
 P = {p["name"]: p for p in json.load(open(a.config))["parts"]}; p = P[a.part]; S3 = np.array(p["sim3"], np.float64)
 interior = not p.get("exterior")
-hd, _, A = read_ply(p["ply"]); A = transform_gaussians(A, S3)
+hd, _, A = read_ply(a.ply or p["ply"]); A = transform_gaussians(A, S3)
+_th = math.radians(a.angle); RB = np.array([[math.cos(_th), math.sin(_th), 0], [-math.sin(_th), math.cos(_th), 0], [0, 0, 1]])
+DROP = [np.array(list(map(float, b.split(",")))) for b in a.drop]; KEEP = [np.array(list(map(float, b.split(",")))) for b in a.keep]
+
+
+def outside_rules(X):  # merged-frame centres (N,3) -> bool: not allowed for this part
+    U = X @ RB.T; inb = lambda B: np.all((U >= B[0::2]) & (U <= B[1::2]), 1); bad = np.zeros(len(X), bool)
+    for B in DROP: bad |= inb(B)
+    if KEEP: bad |= ~np.any([inb(B) for B in KEEP], 0)
+    return bad
+
+
+if DROP or KEEP:
+    bad = outside_rules(A[:, :3]); log("region rules: removed at start", int(bad.sum())); A = A[~bad]
 big = np.exp(A[:, 52:55]).max(1) > a.cap
 log(a.part, "Gaussians", len(A), "dropped larger than", a.cap, "m:", int(big.sum())); A = A[~big]
 T = lambda x: torch.tensor(np.ascontiguousarray(x), dtype=torch.float32, device=dev)
@@ -140,6 +161,9 @@ for step in range(a.steps):
         strategy._update_state(params, state, info, packed=False)
     strategy.step_post_backward(params, opt, state, step, infos[-1], packed=False)
     with torch.no_grad(): params["scales"].clamp_(max=CAP)
+    if (DROP or KEEP) and (step + 1) % 100 == 0:  # new Gaussians from clone/split may land in forbidden space
+        bad = outside_rules(params["means"].detach().cpu().numpy())
+        if bad.any(): gs_remove(params=params, optimizers=opt, state=state, mask=torch.from_numpy(bad).to(dev))
     if (step + 1) % 500 == 0:
         el = time.time() - t0
         log(f"step {step + 1}/{a.steps} l1 {run['l1'] / run['n']:.4f} n {len(params['means'])} eta {el / (step + 1) * (a.steps - step - 1) / 60:.0f} min")
