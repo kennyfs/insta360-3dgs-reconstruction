@@ -9,7 +9,9 @@ corridor axis u with a smooth monotone u' = f(u) + du, and shifts it across the 
     opaque Gaussians in a slab along the window wall at window height), linear between segment centres, integrated.
   - du: cross-correlation of the warped window profile with --ref's where both have the facade (--overlap).
   - dv: mean offset of the two corridor walls (density peaks across the corridor) against --ref's.
-Heights, rotations and sizes are left alone (a stretch of a few % along u). Writes the warped part as a merged-frame PLY,
+With --iso 1 (default) v and z are scaled by the same local stretch about the part's camera line and Gaussian sizes grow
+with it, so each stretch of the corridor is a local similarity and the part still agrees with its own photos; rotations
+are kept. Writes the warped part as a merged-frame PLY,
 a scene dir (scene.json with warped merged-frame cameras; everything else linked) and a config with that part at sim3 = I.
 Usage: m2_warp.py CONFIG.json OUT_DIR [--part g2d --ref f1d --angle 24 --seg U0,U1:PART ... --z PART=z0,z1 ...] [--ply P]
 """
@@ -28,6 +30,9 @@ ap.add_argument("--seg", nargs="+", default=["-90,-58:x1sky2", "-56,-18:f1d"],
 ap.add_argument("--overlap", default="-56,-18", help="u range where the part and --ref share the facade (shift along u)")
 ap.add_argument("--across", default="8.5,14.5", help="v range holding both corridor walls (shift across)")
 ap.add_argument("--z", nargs="*", default=["g2d=1.0,2.8", "f1d=-2.4,-0.6", "x1sky2=-2.6,3.2"], help="PART=z0,z1 window height band")
+ap.add_argument("--iso", type=int, default=1, help="1: scale across the corridor and in height by the same local stretch "
+                "(scale drift of a reconstruction is locally isotropic; stretching only along u makes the part disagree with its "
+                "own photos), about the part's median camera line; Gaussian sizes grow with it. 0: along u only")
 ap.add_argument("--ply", default="", help="PLY to warp instead of the config's (same coordinates, e.g. a retrained part)")
 a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
 cfg = json.load(open(a.config)); P = {p["name"]: p for p in cfg["parts"]}
@@ -70,7 +75,10 @@ for sg in a.seg:
 segs.sort(); cu = np.array([x for x, _ in segs]); cs = np.array([y for _, y in segs])
 grid = np.arange(u0 - 10, u1 + 10, 0.05); st = np.interp(grid, cu, cs)
 F = np.concatenate([[0], np.cumsum((st[1:] + st[:-1]) / 2 * 0.05)]); uc = (u0 + u1) / 2; F += uc - np.interp(uc, grid, F)
-fmap = lambda u: np.interp(u, grid, F)
+fmap = lambda u: np.interp(u, grid, F); smap = lambda u: np.interp(u, grid, st) if a.iso else np.ones_like(u)
+sj = json.load(open(os.path.join(P[a.part]["data"], "scene.json")))
+Cm = rot(np.array([(lambda W: -W[:3, :3].T @ W[:3, 3])(transform_w2c(f["w2c"], P[a.part]["sim3"])) for f in sj["frames"]]))
+vc, zc = float(np.median(Cm[:, 1])), float(np.median(Cm[:, 2])); print(f"iso {a.iso}: scaling about v {vc:.3f}, z {zc:.3f}", flush=True)
 # shift along u: the warped window profile onto the reference's over the overlap
 hr = zprof(sel(Ur, a.ref, *ol, (v0, v1))[:, 0], *ol)
 Uw = Up.copy(); Uw[:, 0] = fmap(Uw[:, 0]); hw = zprof(sel(Uw, a.part, *ol, (v0, v1))[:, 0], *ol)
@@ -88,21 +96,22 @@ def walls(U, name):
     return np.sort(e[pk[np.argsort(h[pk])[-2:]]] + 0.01)
 
 
-wr, wp = walls(Ur, a.ref), walls(Up, a.part); dv = float(np.mean(wr - wp))
+Us = Up.copy(); sU = smap(Us[:, 0]); Us[:, 1] = vc + sU * (Us[:, 1] - vc); Us[:, 2] = zc + sU * (Us[:, 2] - zc)
+wr, wp = walls(Ur, a.ref), walls(Us, a.part); dv = float(np.mean(wr - wp))
 print(f"walls across: {a.ref} {np.round(wr, 3).tolist()}, {a.part} {np.round(wp, 3).tolist()} -> shift {dv:+.3f} m", flush=True)
 for uu in np.linspace(u0, u1, 6): print(f"  u {uu:7.1f} -> {fmap(uu) + du:7.2f} (moved {fmap(uu) + du - uu:+.2f} m)")
 
 
 def warp(X):  # merged-frame points
-    U = rot(X); U[:, 0] = fmap(U[:, 0]) + du; U[:, 1] += dv; return unrot(U)
+    U = rot(X); sU = smap(U[:, 0])
+    U[:, 1] = vc + sU * (U[:, 1] - vc) + dv; U[:, 2] = zc + sU * (U[:, 2] - zc); U[:, 0] = fmap(U[:, 0]) + du; return unrot(U)
 
 
-A[:, 0:3] = warp(A[:, 0:3]).astype(np.float32)
+A[:, 52:55] += np.log(smap(rot(A[:, 0:3])[:, 0]))[:, None]; A[:, 0:3] = warp(A[:, 0:3]).astype(np.float32)
 write_ply(os.path.join(a.out, a.part + ".ply"), hd, A)
 src = P[a.part]["data"]; dst = os.path.join(a.out, "d_" + a.part); os.makedirs(dst, exist_ok=True)
 for sub in os.listdir(src):
     if sub != "scene.json" and not os.path.lexists(os.path.join(dst, sub)): os.symlink(os.path.join(src, sub), os.path.join(dst, sub))
-sj = json.load(open(os.path.join(src, "scene.json")))
 for fr in sj["frames"]:
     W = transform_w2c(fr["w2c"], P[a.part]["sim3"]); Rcw = W[:3, :3]; c = warp((-Rcw.T @ W[:3, 3])[None])[0]
     W[:3, 3] = -Rcw @ c; fr["w2c"] = W.tolist()
@@ -110,6 +119,6 @@ json.dump(sj, open(os.path.join(dst, "scene.json"), "w"))
 new = dict(P[a.part]); new.update(ply=os.path.join(a.out, a.part + ".ply"), data=dst, sim3=np.eye(4).tolist())
 cfg["parts"] = [new if p["name"] == a.part else p for p in cfg["parts"]]
 json.dump(cfg, open(os.path.join(a.out, "config.json"), "w"), indent=1)
-json.dump({"segments": segs, "du": du, "dv": dv, "angle": a.angle, "grid": [float(grid[0]), 0.05], "F": F.tolist()},
+json.dump({"segments": segs, "du": du, "dv": dv, "iso": a.iso, "vc": vc, "zc": zc, "angle": a.angle, "grid": [float(grid[0]), 0.05], "F": F.tolist()},
           open(os.path.join(a.out, "warp.json"), "w"))
 print("WARP_DONE", flush=True)
