@@ -4,7 +4,8 @@
 # room's video holdout with eval_ply.py (GT|render pairs saved for the photos).
 # Input: $WS:kai/$SET/ (default room_ab). Output: $WS:kai/${SET}_out/<variant>/ (run.ply, eval_photo.json, eval_video.json,
 # cmp_photo/), also on Drive gk:work/kai/${SET}_out/. Log: /content/kai_room_ab.log (ends with CHAIN_DONE).
-# Env: STEPS (8000 = 10 passes), CAP (600000), VARIANTS, SP_EXTRA. Touches only /content/kai_* (borrowed sessions OK).
+# Env: STEPS (8000 = 10 passes), CAP (600000), VARIANTS, TAG (suffix for the output folders), SP_EXTRA.
+# The ${SET}_out/ folder must exist on the workstation (rsync creates only the last level). Touches only /content/kai_* (borrowed sessions OK).
 set -a; . /content/kai_code/vm.env; set +a
 K=/content/kai_xfer_key; [ -s $K ] || K=/root/.ssh/xfer; chmod 600 $K
 export RSYNC_RSH="ssh -i $K -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
@@ -27,7 +28,7 @@ fi
 $B --help > /dev/null 2>&1 || { echo SPIRULA_MISSING; echo CHAIN_DONE; exit 1; }
 python -c "import gsplat" 2>/dev/null || pip install -q gsplat==1.5.3
 for V in ${VARIANTS:-A B}; do
-  O=$W/out_$V; R=$W/runs; TL=/content/kai_train_ab$V.log; rm -rf $R/$V; mkdir -p $O
+  O=$W/out_$V${TAG:-}; R=$W/runs; TL=/content/kai_train_ab$V${TAG:-}.log; rm -rf "/content/kai_ab/runs/${V:?}"; mkdir -p $O
   cp $D/transforms_$V.json $D/transforms.json
   echo "[$V train $(date +%T)] $(python -c "import json;print(len(json.load(open('$D/transforms.json'))['frames']))") frames"
   nohup python3 /content/kai_code/colab/kai_spguard.py $D 120 $TL > /content/kai_spguard_$V.log 2>&1 &
@@ -43,8 +44,8 @@ for V in ${VARIANTS:-A B}; do
   cd /content/kai_code/colab
   python eval_ply.py $O/run.ply $D/holdout_photo.json $D $O/eval_photo.json --save_dir $O/cmp_photo --save_every 1 | tail -1
   python eval_ply.py $O/run.ply $D/holdout_video.json $D $O/eval_video.json | tail -1
-  for i in 1 2 3 4 5; do rsync -a $O/ $WS_SSH:kai/${SET}_out/$V/ && { echo "PUSHED_WS $V"; break; }; sleep 30; done
-  rclone copy $O gk:work/kai/${SET}_out/$V -q --transfers 4 2>&1 | grep -v client_id
+  for i in 1 2 3 4 5; do rsync -a $O/ $WS_SSH:kai/${SET}_out/$V${TAG:-}/ && { echo "PUSHED_WS $V${TAG:-}"; break; }; sleep 30; done
+  rclone copy $O gk:work/kai/${SET}_out/$V${TAG:-} -q --transfers 4 2>&1 | grep -v client_id
 done
 echo "[done $(date +%T)]"
 echo CHAIN_DONE

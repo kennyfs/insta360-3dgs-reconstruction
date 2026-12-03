@@ -27,7 +27,9 @@ if [ "$WHAT" = state ] || [ "$WHAT" = all ]; then
   for p in train_v2 views/inst views_add/inst views/valid views_add/valid views/masks views/run.sh room \
            loc_add.json loc_add_ok.json loc_test.json frames_add.json frames_add2.json frames_add2_render.json \
            sel stats align align2 align3 align4 review/accepted.json post_s4 pano/pano_views.json \
-           site/scenes.json deploy/scenes.json deploy/lib; do
+           site/scenes.json deploy/scenes.json deploy/lib \
+           photos_loc/indoor.txt photos_loc/loc3.json photos_loc/loc3_intr.json photos_loc/loc_pano.json photos_loc/cand80.json \
+           photos_loc/cand_pano.json pano/masks_train pano/images; do
     [ -e "$T/$p" ] && L+=("$p") || echo "skip (missing): $p"
   done
   # -h: train_v2 and train_v4 hold symlinks (points.npy)
