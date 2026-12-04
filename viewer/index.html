@@ -244,10 +244,14 @@ function step(d) {
 // A scene is one SPZ ("url"), several ("urls"), or "parts": [{url, bytes, n, min, max}] = parts of one model with
 // their splat counts and bounding boxes in viewer coordinates (scripts/ply_split.py). All parts share the scene's
 // quat/pos, and Spark sorts the splats of all loaded meshes together, so there is no seam between loaded parts.
-// Parts load nearest to the camera first, two at a time; the overlay closes when the first one is ready.
-// Splat budget (?budget= in millions; default: none on desktop, 2M on touch devices): when a nearer part does not
-// fit, the farthest loaded part is released, but only if it is clearly farther than the newcomer
-// (d_far >= 1.5 * d_new + 5 m). That margin keeps two parts at similar distances from swapping back and forth.
+// Parts load nearest to the camera first, PARALLEL at a time; the overlay closes when the view is complete (checkReady).
+// Splat budget (?budget= in millions; default: none): when a nearer part does not fit, the farthest loaded part is
+// released, but only if it is clearly farther than the newcomer (d_far >= 1.5 * d_new + 5 m). That margin keeps two
+// parts at similar distances from swapping back and forth. Touch devices used to default to 2M: in the 4.3M merged
+// site (five parts of 0.86M) that loaded two parts, and the rest of the site stayed missing until the camera came
+// near enough to swap, which visitors took for a load that never finished. The whole scene now loads everywhere and
+// Spark's LoD bounds what a phone draws (blurrier far away); on a Pixel 10 the 4M toyo_all with everything loaded
+// used less power than the 2M budget with its swapping (7.1 W against 8.2 W).
 // Level of detail (Spark's own LoD; ?lod=0 off, ?lod=1 on, ?lod=quality slower build, better merge): each part gets an
 // LoD tree built in Spark's worker when it loads, and Spark draws at most a target number of splats per frame, merging
 // distant ones (its targets: 1.5M iPhone, 1M Android, 2.5M desktop; the quality preset in frames.js may lower them and
@@ -260,7 +264,12 @@ function step(d) {
 const LOD_FREE_SPLATS = 1e6;
 const sceneSplats = (c) => (c.parts?.every((q) => q.n > 0) ? c.parts.reduce((a, q) => a + q.n, 0) : Infinity); // unknown counts: assume large
 const lodFor = (c) => { const v = params.get("lod"); return v === "0" ? undefined : v === "quality" ? "quality" : v !== null ? true : touch && sceneSplats(c) <= LOD_FREE_SPLATS ? undefined : true; };
-const BUDGET = (() => { const q = parseFloat(params.get("budget")); return q > 0 ? q * 1e6 : q === 0 || !touch ? Infinity : 2e6; })();
+const BUDGET = (() => { const q = parseFloat(params.get("budget")); return q > 0 ? q * 1e6 : Infinity; })();
+// Parts that load at the same time (?par= overrides): as many as Spark's pool has decode workers (4). Decoding a part
+// and building its LoD tree takes the CPU, not the network, so more at once finish sooner: the five parts of the
+// merged site were all in after 8 s instead of 13 s with two at a time (desktop, local server), and the nearest part
+// was no later (3.9 s against 3.7 s). The loading box waits for all of them anyway.
+const PARALLEL = Math.max(1, parseInt(params.get("par") ?? "4", 10) || 4);
 const partDist = (p) => (p.box ? p.box.distanceToPoint(camera.position) : 0);
 const loadedSplats = () => parts.reduce((a, p) => a + (p.state === 2 ? p.n : 0), 0);
 function showProgress() {
@@ -269,8 +278,8 @@ function showProgress() {
   const total = cur.bytes ?? (parts.every((p) => p.bytes || p.tot) ? parts.reduce((a, p) => a + (p.bytes || p.tot), 0) : 0);
   const mb = `${(done / 1e6).toFixed(0)}${total ? ` / ${(total / 1e6).toFixed(0)}` : ""} MB`;
   if (total) $("bar").firstElementChild.style.width = `${Math.min(100, (done / total) * 100).toFixed(0)}%`;
-  $("loadtxt").textContent = `${L.loadingScene(name)} ${mb}`;
-  if (act.length) setStat(() => `${L.loading} ${mb}`);
+  $("loadtxt").textContent = loadingView && !act.length && parts.every((p) => p.state !== 0 || budgetBlocked) ? L.preparing : `${L.loadingScene(name)} ${mb}`;
+  if (act.length || loadingView) setStat(() => `${L.loading} ${mb}`);
   else { const n = loadedSplats().toLocaleString(), len = cur.path_len_m.toFixed(0); setStat(() => L.stat(n, len)); }
 }
 function startPart(p) {
@@ -282,23 +291,51 @@ function startPart(p) {
   return m.initialized.then(() => {
     if (gen !== loadGen || p.mesh !== m) { m.dispose?.(); return; }
     scene.add(m); frames.invalidate(); p.state = 2; p.n = p.n || m.packedSplats?.numSplats || m.extSplats?.numSplats || m.numSplats || 0;
-    align.onMesh(p);
-    $("load").classList.add("hidden"); showProgress(); manageParts();
+    align.onMesh(p); lastAdd = performance.now();
+    showProgress(); manageParts();
   }, (e) => { console.error("part failed", p.url, e); if (gen === loadGen) { p.state = 3; p.mesh = null; showProgress(); manageParts(); } });
 }
 function manageParts() {
   if (!cur) return;
-  while (parts.filter((p) => p.state === 1).length < 2) {
+  budgetBlocked = false;
+  while (parts.filter((p) => p.state === 1).length < PARALLEL) {
     const cand = parts.filter((p) => p.state === 0).sort((a, b) => partDist(a) - partDist(b))[0];
     if (!cand) return;
     const used = parts.reduce((a, p) => a + (p.state === 1 || p.state === 2 ? p.n : 0), 0);
     if (used > 0 && used + cand.n > BUDGET) {  // over budget: release the farthest part, or keep what we have
       const far = parts.filter((p) => p.state === 2).sort((a, b) => partDist(b) - partDist(a))[0];
-      if (!far || partDist(far) < 1.5 * partDist(cand) + 5) return;
+      if (!far || partDist(far) < 1.5 * partDist(cand) + 5) { budgetBlocked = true; return; }
       scene.remove(far.mesh); far.mesh.dispose?.(); far.mesh = null; far.state = 0; frames.invalidate();
       if (used - far.n + cand.n > BUDGET) continue;  // still too much: release another one
     }
     startPart(cand);
+  }
+}
+// The loading box stays up until the view is complete, not only until the first part arrives: closing it then left the
+// visitor looking at a scene with whole parts missing while the panel still said "loading". Complete means every part
+// that will load has loaded (all of them, unless ?budget= holds some back), Spark has built a LoD selection for each
+// part that has a LoD tree, and Spark is idle (no sort or LoD pass running, wanted or queued) with a sort finished
+// after the last part arrived, held for READY_HOLD_MS. Spark clears its LoD flag when a traversal starts, not when it
+// ends, so idle alone could pass for a moment between the two; the LoD selection per part and the hold cover that.
+// The box sits over the middle of the view and lets the parts that are in already show around it. It is shown again
+// only when a new scene loads, not when parts swap under ?budget=. READY_GIVEUP_MS after the parts are in it closes
+// anyway, so a Spark state this does not foresee cannot keep it up forever.
+const READY_HOLD_MS = 400, READY_GIVEUP_MS = 30000;
+let loadingView = false, budgetBlocked = false, lastAdd = 0, settledAt = 0, readySince = 0;
+function sparkIdle() {
+  const s = spark;
+  return !s.sortDirty && !s.sorting && s.sortTimeoutId === undefined && !s.lodDirty && !s.lodInitQueue?.length && s.lodWorker?.queue == null && s.lastSortTime > lastAdd;
+}
+function checkReady(now) {
+  if (!loadingView) return;
+  const shown = parts.filter((p) => p.state === 2);
+  const settled = !parts.some((p) => p.state === 1) && (!parts.some((p) => p.state === 0) || budgetBlocked);
+  if (!settled) { settledAt = readySince = 0; return; }
+  settledAt ||= now;
+  const lodOk = shown.every((p) => !(p.mesh.packedSplats?.lodSplats || p.mesh.extSplats?.lodSplats) || spark.lodInstances?.has(p.mesh));
+  if (shown.length && lodOk && sparkIdle()) readySince ||= now; else readySince = 0;
+  if ((readySince && now - readySince >= READY_HOLD_MS) || !shown.length || now - settledAt >= READY_GIVEUP_MS) {
+    loadingView = false; $("load").classList.add("hidden"); showProgress();
   }
 }
 // Learned sky (exterior scenes trained with Spirula's skybox): "sky": {"url": equirect image, "m": 3x3 row-major rotation from
@@ -335,6 +372,7 @@ async function load(i) {
   parts = (cur.parts ?? (cur.urls ?? [cur.url]).map((url) => ({ url }))).map((q, k) => ({ url: q.url, name: q.part ?? `part${k}`, bytes: q.bytes ?? 0, n: q.n ?? 0,
     box: q.min && q.max ? new THREE.Box3(V(q.min), V(q.max)) : null, mesh: null, state: 0, got: 0, tot: 0 })); // state: 0 idle, 1 loading, 2 shown, 3 failed
   $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(sceneName(cur)); $("bar").firstElementChild.style.width = "0";
+  loadingView = true; settledAt = readySince = 0; lastAdd = performance.now();
   goto(cur.start);
   if (pendingPose) { setPose(pendingPose); pendingPose = null; }
   if (!cur.to_merged) params.delete("at");
@@ -375,6 +413,7 @@ renderer.setAnimationLoop((now) => {
   if (moveMode !== "fly") collider?.apply(camera, dt, moveMode === "walk");
   perf.tick();  // after the controls: a running bench owns the camera
   if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); trackPose(); }  // load / release parts as the camera moves
+  checkReady(now);  // every tick: rendering is on demand, so a finished sort may not bring another frame
   if (frames.due(now)) perf.render(scene, camera);  // only when something changed (frames.js)
 });
 </script>
