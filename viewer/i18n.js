@@ -21,7 +21,7 @@ export const STR = {
     stat: (n, m) => `${n} splats・路線 ${m} m`, point: (i, n) => `點 ${i}/${n}`,
     joyMove: "移動", joyLook: "轉向",
     about: `以 Insta360 ONE X2 全景影片重建（2025 年 6 月拍攝），已移除人物。<br>目前是舊圖書館；本館、講堂等其他區域之後會陸續更新。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub 原始碼</a>`,
-    scenes: { m0: "舊圖書館（觀光案內所）1F・2F", m1_d1: "本館 1F 走廊・講堂", m1_a1: "本館 1F 展示室", m1_b1: "本館 2F 走廊 A", m1_b2: "本館 2F 走廊 B", m1_c3: "本館 樓上教室", m1_e1: "本館 入口・樓梯・3F", m1_f1: "本館 1F 展示室・走廊・講堂", m1_x1: "外觀（本館正面・往圖書館的步道）", m1_g2: "本館 2F 長走廊", toyo_all: "豊郷小學校 舊校舎群（全區）" },
+    scenes: { m0: "舊圖書館（觀光案內所）1F・2F", m0c08: "舊圖書館（觀光案內所）1F・2F", m1_d1: "本館 1F 走廊・講堂", m1_a1: "本館 1F 展示室", m1_b1: "本館 2F 走廊 A", m1_b2: "本館 2F 走廊 B", m1_c3: "本館 樓上教室", m1_e1: "本館 入口・樓梯・3F（部室）", m1_f1: "本館 1F 展示室・走廊・講堂", m1_x1: "外觀（本館正面・往圖書館的步道）", m1_g2: "本館 2F 長走廊", toyo_all: "豊郷小學校 舊校舎群（全區）", toyo_all2: "豊郷小學校 舊校舎群（全區・新合併）", toyo_c2_j: "豊郷小學校 舊校舎群（全區）" },
   },
   ja: {
     title: "豊郷小学校旧校舎群・3D Gaussian Splatting",
@@ -38,7 +38,7 @@ export const STR = {
     stat: (n, m) => `${n} splats・ルート ${m} m`, point: (i, n) => `地点 ${i}/${n}`,
     joyMove: "移動", joyLook: "視点",
     about: `Insta360 ONE X2 の360°動画から再構成（2025年6月撮影）。人物は除去しています。<br>現在は旧図書館のみ。本館・講堂などは今後追加していく予定です。<br>作者 kennyfs・<a href="${REPO}" target="_blank" rel="noopener">GitHub（ソースコード）</a>`,
-    scenes: { m0: "旧図書館（観光案内所）1F・2F", m1_d1: "本館 1F 廊下・講堂", m1_a1: "本館 1F 展示室", m1_b1: "本館 2F 廊下 A", m1_b2: "本館 2F 廊下 B", m1_c3: "本館 上階の教室", m1_e1: "本館 玄関・階段・3F", m1_f1: "本館 1F 展示室・廊下・講堂", m1_x1: "外観（本館正面・図書館への小道）", m1_g2: "本館 2F 長廊下", toyo_all: "豊郷小学校 旧校舎群（全体）" },
+    scenes: { m0: "旧図書館（観光案内所）1F・2F", m0c08: "旧図書館（観光案内所）1F・2F", m1_d1: "本館 1F 廊下・講堂", m1_a1: "本館 1F 展示室", m1_b1: "本館 2F 廊下 A", m1_b2: "本館 2F 廊下 B", m1_c3: "本館 上階の教室", m1_e1: "本館 玄関・階段・3F（部室）", m1_f1: "本館 1F 展示室・廊下・講堂", m1_x1: "外観（本館正面・図書館への小道）", m1_g2: "本館 2F 長廊下", toyo_all: "豊郷小学校 旧校舎群（全体）", toyo_all2: "豊郷小学校 旧校舎群（全体・新統合）", toyo_c2_j: "豊郷小学校 旧校舎群（全体）" },
   },
   en: {
     title: "Toyosato Elementary School, Former School Buildings · 3D Gaussian Splatting",
@@ -55,7 +55,7 @@ export const STR = {
     stat: (n, m) => `${n} splats · route ${m} m`, point: (i, n) => `Point ${i}/${n}`,
     joyMove: "Move", joyLook: "Look",
     about: `Reconstructed from Insta360 ONE X2 360° video (captured June 2025), with people removed.<br>This is the former library; the main building, the auditorium and other areas will be added later.<br>By kennyfs · <a href="${REPO}" target="_blank" rel="noopener">source on GitHub</a>`,
-    scenes: { m0: "Former Library (Tourist Information), 1F–2F", m1_d1: "Main Building 1F corridor and auditorium", m1_a1: "Main Building 1F exhibition rooms", m1_b1: "Main Building 2F corridor A", m1_b2: "Main Building 2F corridor B", m1_c3: "Main Building upper-floor classrooms", m1_e1: "Main Building entrance, stairwell and 3F", m1_f1: "Main Building 1F exhibition rooms, corridor and auditorium", m1_x1: "Exterior: main building front and the path to the library", m1_g2: "Main Building 2F long corridor", toyo_all: "Toyosato Elementary School old buildings (whole site)" },
+    scenes: { m0: "Former Library (Tourist Information), 1F–2F", m0c08: "Former Library (Tourist Information), 1F–2F", m1_d1: "Main Building 1F corridor and auditorium", m1_a1: "Main Building 1F exhibition rooms", m1_b1: "Main Building 2F corridor A", m1_b2: "Main Building 2F corridor B", m1_c3: "Main Building upper-floor classrooms", m1_e1: "Main Building entrance, stairwell and 3F (club room)", m1_f1: "Main Building 1F exhibition rooms, corridor and auditorium", m1_x1: "Exterior: main building front and the path to the library", m1_g2: "Main Building 2F long corridor", toyo_all: "Toyosato Elementary School old buildings (whole site)", toyo_all2: "Toyosato Elementary School old buildings (whole site, new merge)", toyo_c2_j: "Toyosato Elementary School old buildings (whole site)" },
   },
 };
 

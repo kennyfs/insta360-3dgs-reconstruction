@@ -69,11 +69,12 @@ import * as THREE from "three";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 import { Joysticks, shouldShowJoysticks } from "./joystick.js?v=12030239";
 import { FlyControls } from "./fly.js?v=12022122";
-import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12030245";
+import { LANGS, STR, pickLang, saveLang } from "./i18n.js?v=12031205";
 import { Frames, QUALITIES, saveQuality } from "./frames.js?v=12030255";
 import { Perf } from "./perf.js?v=12030233";
 import { loadCollider } from "./collide.js?v=12030239";
-const BUILD = "12031546"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
+import { Align } from "./align.js?v=12031815";
+const BUILD = "12031850"; // shown by ?debug=1, so a cached page cannot pass for a new one: bump it with the ?v= stamps
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -91,8 +92,13 @@ const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.02, 5
 // 94 m and 60 m from its origin, where float16 steps are 6.3 cm and 3.1 cm. Splats snap to those planes, which shows as
 // vertical sharp / blurred bands on posters and display cases; ?ext=1 alone removes them, ?lod=0 changes nothing.
 // m0c08 alone sits within about 7 m of its origin (steps under 4 mm) and looks clean either way. Costs more memory a
-// splat; frame time and power not measured yet, so it is off by default.
-const EXT = params.get("ext") === "1";
+// splat; frame time and power not measured yet. Default per scene ("ext": true in scenes.json: the merged and alignment
+// scenes and the long single ones, whose far ends lie 50-125 m from their origin); ?ext=1 / ?ext=0 overrides. The
+// renderer's accumulator format is fixed when it is created, so a scene change that needs the other format reloads.
+const metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
+const startIdx = Math.max(0, metas.findIndex((m) => m.id === params.get("scene")));
+const extFor = (m) => (params.get("ext") === "1" ? true : params.get("ext") === "0" ? false : !!m?.ext);
+const EXT = extFor(metas[startIdx]);
 const spark = new SparkRenderer({ renderer, blurAmount: 0.3, lodRaycast: 0, accumExtSplats: EXT });
 scene.add(spark);
 let lang = pickLang(), L = STR[lang];
@@ -162,7 +168,39 @@ if (params.get("hud") === "0") $("hud").classList.add("hidden"); // ?hud=0 start
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); frames.invalidate(); });
 document.addEventListener("visibilitychange", () => frames.invalidate()); // the browser may have dropped the canvas content while hidden
 
-let metas = [], cur = null, parts = [], loadGen = 0, wp = 0;
+let cur = null, parts = [], loadGen = 0, wp = 0;
+// Shared pose across scenes: a scene with "to_merged" (row-major 4x4, its file frame -> the merged frame of the whole site,
+// i.e. the 1F corridor's frame) reports and accepts the camera pose in that frame's building axes: u along the main
+// corridor, v across, z up (metres; the building runs at "align_angle", default 24 deg), heading (deg, 0 = +u, 90 = +v)
+// and pitch (deg, up > 0). ?at=u,v,z,heading,pitch starts there; the URL follows the camera, and a scene change keeps the
+// pose (the parts' own merge placements: the 2F corridor's single scene is not the corrected one).
+const ANG = (c) => THREE.MathUtils.degToRad(c?.align_angle ?? 24);
+const baseM = (c) => new THREE.Matrix4().compose(new THREE.Vector3().fromArray(c.pos), new THREE.Quaternion().fromArray(c.quat), new THREE.Vector3(1, 1, 1));
+const toMerged = (c) => (c?.to_merged ? new THREE.Matrix4().fromArray(c.to_merged.flat()).transpose().multiply(baseM(c).invert()) : null); // viewer -> merged
+function getPose() {
+  const P = toMerged(cur); if (!P) return null;
+  const a = ANG(cur), cs = Math.cos(a), sn = Math.sin(a);
+  const m = camera.position.clone().applyMatrix4(P), d = camera.getWorldDirection(new THREE.Vector3()).transformDirection(P);
+  const du = cs * d.x + sn * d.y, dv = -sn * d.x + cs * d.y;
+  return [cs * m.x + sn * m.y, -sn * m.x + cs * m.y, m.z, THREE.MathUtils.radToDeg(Math.atan2(dv, du)), THREE.MathUtils.radToDeg(Math.asin(Math.max(-1, Math.min(1, d.z))))];
+}
+function setPose(q) {
+  const P = toMerged(cur); if (!P || !q) return false;
+  const a = ANG(cur), cs = Math.cos(a), sn = Math.sin(a), [u, v, z, hd, pt] = q, h = THREE.MathUtils.degToRad(hd), t = THREE.MathUtils.degToRad(pt);
+  const Pi = P.clone().invert(), bu = Math.cos(t) * Math.cos(h), bv = Math.cos(t) * Math.sin(h);
+  const pos = new THREE.Vector3(cs * u - sn * v, sn * u + cs * v, z).applyMatrix4(Pi);
+  const dir = new THREE.Vector3(cs * bu - sn * bv, sn * bu + cs * bv, Math.sin(t)).transformDirection(Pi);
+  goto({ pos: pos.toArray(), dir: dir.toArray() }); return true;
+}
+const fmtPose = (q) => q.map((x, i) => x.toFixed(i < 3 ? 2 : 1)).join(",");
+let pendingPose = (() => { const q = (params.get("at") ?? "").split(",").map(Number); return q.length === 5 && q.every(Number.isFinite) ? q : null; })();
+let lastAt = "";
+function trackPose() { // keep ?at= on the current pose (every half second, only when it changed)
+  const q = getPose(); if (!q) return;
+  const at = fmtPose(q); if (at === lastAt) return;
+  lastAt = at; params.set("at", at); history.replaceState(null, "", `?${params}`);
+}
+const align = new Align({ camera, frames, hud: $("hud") }); // alignment review tools ("align": true scenes; align.js)
 
 function goto(w) {
   if (!cur || !w) return;
@@ -243,6 +281,7 @@ function startPart(p) {
   return m.initialized.then(() => {
     if (gen !== loadGen || p.mesh !== m) { m.dispose?.(); return; }
     scene.add(m); frames.invalidate(); p.state = 2; p.n = p.n || m.packedSplats?.numSplats || m.extSplats?.numSplats || m.numSplats || 0;
+    align.onMesh(p);
     $("load").classList.add("hidden"); showProgress(); manageParts();
   }, (e) => { console.error("part failed", p.url, e); if (gen === loadGen) { p.state = 3; p.mesh = null; showProgress(); manageParts(); } });
 }
@@ -292,22 +331,28 @@ async function load(i) {
   setSky(cur.sky);
   for (const p of parts) if (p.mesh) { scene.remove(p.mesh); p.mesh.dispose?.(); }
   const V = (a) => new THREE.Vector3().fromArray(a);
-  parts = (cur.parts ?? (cur.urls ?? [cur.url]).map((url) => ({ url }))).map((q) => ({ url: q.url, bytes: q.bytes ?? 0, n: q.n ?? 0,
+  parts = (cur.parts ?? (cur.urls ?? [cur.url]).map((url) => ({ url }))).map((q, k) => ({ url: q.url, name: q.part ?? `part${k}`, bytes: q.bytes ?? 0, n: q.n ?? 0,
     box: q.min && q.max ? new THREE.Box3(V(q.min), V(q.max)) : null, mesh: null, state: 0, got: 0, tot: 0 })); // state: 0 idle, 1 loading, 2 shown, 3 failed
   $("load").classList.remove("hidden"); $("loadtxt").textContent = L.loadingScene(sceneName(cur)); $("bar").firstElementChild.style.width = "0";
   goto(cur.start);
+  if (pendingPose) { setPose(pendingPose); pendingPose = null; }
+  if (!cur.to_merged) params.delete("at");
+  align.onScene(cur, parts);
   useMove();
   manageParts();
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
 window.viewerDebug = (pos, dir) => (pos && (dir ? goto({ pos, dir }) : camera.position.fromArray(pos)), frames.invalidate(), { dir: camera.getWorldDirection(new THREE.Vector3()).toArray(), collision: collider && moveMode !== "fly" ? moveMode : null, budget: BUDGET, lod: (cur && lodFor(cur)) ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
 
-metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
 for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
 applyLang();
-const want = metas.findIndex((m) => m.id === params.get("scene"));
-$("scene").value = String(Math.max(0, want));
-$("scene").onchange = () => { load(+$("scene").value); $("scene").blur(); };
+$("scene").value = String(startIdx);
+$("scene").onchange = () => {
+  const i = +$("scene").value, m = metas[i];
+  pendingPose = getPose(); // the same place in the next scene (scenes with "to_merged" on both sides)
+  if (extFor(m) !== EXT) { params.set("scene", m.id); if (pendingPose) params.set("at", fmtPose(pendingPose)); location.search = `?${params}`; return; } // other splat format: reload
+  load(i); $("scene").blur();
+};
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("reset").onclick = () => { wp = 0; goto(cur.start); };
@@ -328,7 +373,7 @@ renderer.setAnimationLoop((now) => {
   const dt = clock.getDelta(); joy?.update(camera, dt); fly?.update(camera, dt);
   if (moveMode !== "fly") collider?.apply(camera, dt, moveMode === "walk");
   perf.tick();  // after the controls: a running bench owns the camera
-  if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); }  // load / release parts as the camera moves
+  if ((partTick += dt) > 0.5) { partTick = 0; manageParts(); trackPose(); }  // load / release parts as the camera moves
   if (frames.due(now)) perf.render(scene, camera);  // only when something changed (frames.js)
 });
 </script>
