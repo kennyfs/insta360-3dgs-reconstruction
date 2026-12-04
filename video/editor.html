@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="zh-Hant-TW"><head><meta charset="utf-8"><title>影片關鍵幀編輯器</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--panel:480px;--bg:#16171a;--fg:#e9e6df;--dim:#9a978f;--acc:#ffd98a;--bad:#ff7a6b;--line:#2c2e33}
+  html,body{margin:0;height:100%;background:#000;color:var(--fg);font:13px system-ui,"Noto Sans TC",sans-serif;overflow:hidden}
+  #view{position:fixed;left:0;top:0;right:var(--panel);bottom:84px;cursor:grab;background:#050505}
+  #view.drag{cursor:grabbing}
+  #view canvas{display:block;position:absolute}
+  #panel{position:fixed;right:0;top:0;bottom:0;width:var(--panel);overflow-x:hidden;background:var(--bg);border-left:1px solid var(--line);overflow-y:auto;box-sizing:border-box;padding:10px 12px 40px}
+  #tl{position:fixed;left:0;right:var(--panel);bottom:0;height:84px;background:var(--bg);border-top:1px solid var(--line);user-select:none}
+  #tlbar{position:absolute;left:16px;right:16px;top:30px;height:34px;background:#24262b;border-radius:4px;cursor:pointer}
+  #tlbar .extra{position:absolute;top:0;bottom:0;right:0;background:repeating-linear-gradient(45deg,#1c1d21 0 6px,#24262b 6px 12px);border-radius:0 4px 4px 0}
+  #tlbar .key{position:absolute;top:-4px;width:12px;height:42px;margin-left:-6px;cursor:ew-resize}
+  #tlbar .key::after{content:"";position:absolute;left:2px;top:13px;width:8px;height:8px;background:var(--acc);transform:rotate(45deg)}
+  #tlbar .key.stop::after{transform:none;width:6px;height:16px;left:3px;top:9px;border-radius:1px}
+  #tlbar .key.sel::after{background:#fff;box-shadow:0 0 0 2px var(--acc)}
+  #tlbar .ph{position:absolute;top:-6px;bottom:-6px;width:2px;margin-left:-1px;background:#ff5e5e;pointer-events:none}
+  #tlbar .seg{position:absolute;top:3px;bottom:3px;border-radius:2px;overflow:hidden;display:flex;align-items:center;justify-content:center;font:10px/1 ui-monospace,monospace;color:#111;white-space:nowrap;pointer-events:auto}
+  #tlbar .seg.over{box-shadow:inset 0 0 0 2px #fff}
+  #tlbar .tick{position:absolute;top:36px;font-size:10px;color:var(--dim);transform:translateX(-50%);pointer-events:none}
+  #tlinfo{position:absolute;left:16px;right:16px;top:6px;display:flex;gap:14px;align-items:center;font-size:12px;color:var(--dim)}
+  #tlinfo b{color:var(--fg);font-weight:600}
+  h3{margin:14px 0 6px;font-size:13px;color:var(--acc);font-weight:600}
+  button{background:#2c2f35;color:var(--fg);border:1px solid #3a3d44;border-radius:4px;padding:3px 8px;font:inherit;cursor:pointer}
+  button:hover{background:#383b42}
+  button.warn{border-color:#7a3a33}
+  button.arm{background:#7a3a33}
+  input,select{background:#0f1012;color:var(--fg);border:1px solid #3a3d44;border-radius:3px;padding:2px 4px;font:inherit;box-sizing:border-box}
+  input[type=number]{width:58px}
+  .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0}
+  .shots{border:1px solid var(--line);border-radius:4px}
+  .shot{display:grid;grid-template-columns:22px 1fr 54px 64px auto;gap:6px;align-items:center;padding:4px 6px;border-bottom:1px solid var(--line);cursor:pointer}
+  .shot:last-child{border-bottom:0}
+  .shot.cur{background:#2a2c31}
+  .shot .n{color:var(--dim)}
+  .shot .dev.bad{color:var(--bad)}
+  .shot button{padding:0 5px}
+  table.keys{border-collapse:collapse;width:100%}
+  table.keys td,table.keys th{padding:2px 2px;text-align:left}
+  table.keys th{color:var(--dim);font-weight:400;font-size:11px}
+  table.keys tr.sel td{background:#2a2c31}
+  table.keys input[type=number]{width:50px}
+  table.keys input.t{width:44px}
+  table.keys td:last-child{white-space:nowrap}
+  /* No spinners in the key table: they hide the digits, and arrow keys still step the value. */
+  table.keys input[type=number]{-moz-appearance:textfield;appearance:textfield}
+  table.keys input::-webkit-inner-spin-button,table.keys input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+  table.keys button{padding:0 4px}
+  table.keys{table-layout:auto}
+  .cap input{width:100%;margin:2px 0}
+  .help{color:var(--dim);font-size:12px;line-height:1.6}
+  .help kbd{background:#2c2f35;border:1px solid #3a3d44;border-radius:3px;padding:0 4px;font:11px ui-monospace,monospace;color:var(--fg)}
+  #banner{display:none;background:#3a3320;border:1px solid #6b5a2a;border-radius:4px;padding:6px 8px;margin-bottom:8px}
+  #msg{position:fixed;left:12px;top:12px;background:rgba(0,0,0,.65);padding:5px 10px;border-radius:5px;font:12px ui-monospace,monospace;white-space:pre;pointer-events:none;z-index:5}
+  #toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#2c2f35;border:1px solid #4a4d55;padding:6px 14px;border-radius:5px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:6}
+  /* The overlays below mirror preview.html and the final video: Japanese first and largest, zh-TW and en-US smaller. */
+  #ov{position:fixed;pointer-events:none;overflow:hidden;container-type:size}
+  .film-l{z-index:0} #safe,#guides,#ph{z-index:1}
+  .set{display:grid;grid-template-columns:auto 64px auto 64px;gap:4px 8px;align-items:center;margin:4px 0}
+  .set span{color:var(--dim)}
+  #guides{position:absolute;inset:0;width:100%;height:100%;display:none}
+  #safe{position:absolute;inset:5% 5%;border:1px dashed rgba(255,255,255,.25);display:none}
+</style>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/", "@sparkjsdev/spark": "./lib/spark.module.js" } }</script>
+</head><body>
+<div id="view"></div>
+<div id="ov"><div id="safe"></div>
+<svg id="guides" viewBox="0 0 1920 1080" preserveAspectRatio="none"><g fill="none" stroke-width="1" vector-effect="non-scaling-stroke">
+  <g stroke="rgba(255,255,255,.28)"><line x1="640" y1="0" x2="640" y2="1080"/><line x1="1280" y1="0" x2="1280" y2="1080"/><line x1="0" y1="360" x2="1920" y2="360"/><line x1="0" y1="720" x2="1920" y2="720"/></g>
+  <g stroke="rgba(255,217,138,.9)"><line x1="930" y1="540" x2="990" y2="540"/><line x1="960" y1="510" x2="960" y2="570"/><circle cx="960" cy="540" r="10"/></g>
+  <g stroke="rgba(255,217,138,.55)"><line x1="0" y1="540" x2="24" y2="540"/><line x1="1896" y1="540" x2="1920" y2="540"/><line x1="960" y1="0" x2="960" y2="24"/><line x1="960" y1="1056" x2="960" y2="1080"/></g>
+</g></svg><img id="ph" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none"></div>
+<div id="msg">載入中…</div><div id="toast"></div>
+<div id="tl"><div id="tlinfo"></div><div id="tlbar"></div></div>
+<div id="panel"></div>
+<script type="module">
+// Keyframe editor for the release video. A shot is one scene and a list of keys {t, pos, yaw, pitch, fov?, stop?}, in the site
+// frame shared by all scenes (frame.mjs: pos = u, v, z in metres, yaw = heading 0 = +u, 90 = +v, as the viewer's ?at=),
+// so changing a shot's scene keeps the camera where it is. Between
+// keys the camera follows clamped cubic splines (zero speed at both ends, as cam.py does), so what plays here is what
+// gets rendered. Save writes keys.json (this document) and board.json (every shot sampled at 60 fps) through edsrv.py;
+// render.mjs and the encode script read board.json. The base is the storyboard claude-v1 from claude_v1.py (claude_v1_keys.json).
+import * as THREE from "three";
+import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+import { frameOf, dirOf, angOf, convertDoc, toView } from "./frame.mjs";
+import { DEF, settings, timeline, at as filmAt, mount } from "./film.mjs";
+const $ = (id) => document.getElementById(id);
+const FPS = 60, DEV_WARN = 1.5; // the video's frame rate: board.json is sampled at it, keys snap to it
+// ?doc=NAME edits NAME_keys.json / NAME_board.json (e.g. kaigake) instead of keys.json / board.json
+const DOCN = new URLSearchParams(location.search).get("doc"), KEYS = DOCN ? `${DOCN}_keys.json` : "keys.json", BOARD = DOCN ? `${DOCN}_board.json` : "board.json";
+const DRAFT = DOCN ? `vidDraft_${DOCN}` : "vidDraft";
+
+// ---------- Rendering and scenes ----------
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111111);
+const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.02, 500);
+const spark = new SparkRenderer({ renderer, blurAmount: 0.3, lodRaycast: 0, accumExtSplats: true, enableLod: false });
+scene.add(spark);
+let invalid = true; // set when the picture changes without the camera moving; the loop then renders once
+function invalidate() { invalid = true; }
+function resize() { // the largest 16:9 box in the view area, centred; the overlays sit on the same box
+  const W = view.clientWidth, H = view.clientHeight; let w = W, h = Math.round(W * 9 / 16);
+  if (h > H) { h = H; w = Math.round(H * 16 / 9); }
+  const x = Math.round((W - w) / 2), y = Math.round((H - h) / 2), c = renderer.domElement;
+  renderer.setSize(w, h, false); Object.assign(c.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  Object.assign($("ov").style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  camera.aspect = 16 / 9; camera.updateProjectionMatrix(); invalidate();
+}
+addEventListener("resize", resize); resize();
+const film = mount($("ov")); // the film's own layers (film.mjs): what the preview and the final video show
+const metaList = await (await fetch("scenes.json", { cache: "no-store" })).json();
+const metas = Object.fromEntries(metaList.map((m) => [m.id, m]));
+for (const m of metaList) { // each scene's matrices, and its capture route in the site frame
+  try { m.F = frameOf(m); } catch { m.F = null; continue; }
+  m.route = (m.waypoints ?? []).map((w) => new THREE.Vector3().fromArray(w.pos).applyMatrix4(m.F.viewToSite).toArray());
+}
+const sceneList = metaList.filter((m) => m.F);
+const meshes = {}, skies = {}, loading = {};
+function makeSky(cfg, F) { // same sky as index.html, turned from the scene's viewer frame into the site frame
+  const tex = new THREE.TextureLoader().load(cfg.url, () => invalidate()); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  const m = new THREE.Matrix3().fromArray(cfg.m ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]).transpose().multiply(new THREE.Matrix3().setFromMatrix4(F.siteToView));
+  const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { map: { value: tex }, M: { value: m } },
+    vertexShader: "varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
+    fragmentShader: `uniform sampler2D map; uniform mat3 M; varying vec3 vDir;
+      void main() { vec3 d = normalize(M * normalize(vDir));
+        vec2 uv = vec2(atan(d.x, d.z) / 6.28318530718 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
+        gl_FragColor = vec4(texture2D(map, uv).rgb, 1.0);
+        #include <colorspace_fragment>
+      }` });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), mat);
+  sky.renderOrder = -1; sky.frustumCulled = false; sky.visible = false; sky.onBeforeRender = () => sky.position.copy(camera.position);
+  scene.add(sky); return sky;
+}
+function loadScene(id) {
+  if (!metas[id]?.F) return Promise.resolve();
+  return (loading[id] ??= (async () => {
+    const meta = metas[id]; const list = [];
+    if (meta.sky?.url) skies[id] = makeSky(meta.sky, meta.F);
+    const parts = meta.parts ?? (meta.urls ?? [meta.url]).map((url) => ({ url }));
+    await Promise.all(parts.map(async (p) => {
+      const m = new SplatMesh({ url: p.url, extSplats: true });
+      meta.F.fileToSite.decompose(m.position, m.quaternion, m.scale); m.visible = false;
+      await m.initialized; scene.add(m); list.push(m);
+    }));
+    meshes[id] = list; showScene(shownScene);
+  })());
+}
+let shownScene = null;
+function showScene(id) {
+  shownScene = id; invalidate();
+  for (const [k, ms] of Object.entries(meshes)) for (const m of ms) m.visible = k === id;
+  for (const [k, s] of Object.entries(skies)) s.visible = k === id;
+}
+
+// ---------- Splines (same maths as cam.py) ----------
+function spline(T, Y) {
+  const n = T.length;
+  if (n === 0) return () => 0;
+  if (n === 1) return () => Y[0];
+  const h = []; for (let i = 0; i < n - 1; i++) h.push(Math.max(1e-6, T[i + 1] - T[i]));
+  const seg = (t) => { let i = 0; while (i < n - 2 && t > T[i + 1]) i++; return i; };
+  if (n === 2) return (t) => { const u = Math.min(1, Math.max(0, (t - T[0]) / h[0])), s = u * u * (3 - 2 * u); return Y[0] + (Y[1] - Y[0]) * s; };
+  // Clamped spline: zero first derivative at both ends; tridiagonal system for the second derivatives M.
+  const dy = h.map((hi, i) => (Y[i + 1] - Y[i]) / hi);
+  const a = new Array(n).fill(0), b = new Array(n).fill(0), c = new Array(n).fill(0), r = new Array(n).fill(0);
+  b[0] = 2 * h[0]; c[0] = h[0]; r[0] = 6 * dy[0];
+  a[n - 1] = h[n - 2]; b[n - 1] = 2 * h[n - 2]; r[n - 1] = -6 * dy[n - 2];
+  for (let i = 1; i < n - 1; i++) { a[i] = h[i - 1]; b[i] = 2 * (h[i - 1] + h[i]); c[i] = h[i]; r[i] = 6 * (dy[i] - dy[i - 1]); }
+  for (let i = 1; i < n; i++) { const w = a[i] / b[i - 1]; b[i] -= w * c[i - 1]; r[i] -= w * r[i - 1]; }
+  const M = new Array(n); M[n - 1] = r[n - 1] / b[n - 1];
+  for (let i = n - 2; i >= 0; i--) M[i] = (r[i] - c[i] * M[i + 1]) / b[i];
+  return (t) => {
+    t = Math.min(T[n - 1], Math.max(T[0], t)); const i = seg(t), hi = h[i], A = (T[i + 1] - t) / hi, B = (t - T[i]) / hi;
+    return A * Y[i] + B * Y[i + 1] + ((A ** 3 - A) * M[i] + (B ** 3 - B) * M[i + 1]) * hi * hi / 6;
+  };
+}
+const pathCache = new WeakMap();
+function pathOf(s) { // pose(t) for a shot, rebuilt whenever its keys change (see touch())
+  let p = pathCache.get(s); if (p) return p;
+  // A key with "stop" cuts the curve there: the camera comes to rest on it, and the pieces before and after are
+  // separate splines, so a turn after it does not bend the move before it (and the other way round).
+  const pieces = [], K = s.keys; let a = 0;
+  for (let i = 1; i < K.length; i++) if (K[i].stop || i === K.length - 1) { pieces.push(K.slice(a, i + 1)); a = i; }
+  if (!pieces.length) pieces.push(K);
+  const fns = pieces.map((P) => {
+    const T = P.map((k) => k.t), f = [0, 1, 2].map((j) => spline(T, P.map((k) => k.pos[j])));
+    const fy = spline(T, P.map((k) => k.yaw)), fp = spline(T, P.map((k) => k.pitch)), ff = spline(T, P.map((k) => k.fov ?? s.fov ?? 60));
+    return { end: T[T.length - 1], at: (t) => ({ pos: f.map((g) => g(t)), yaw: fy(t), pitch: fp(t), fov: ff(t) }) };
+  });
+  p = (t) => (fns.find((x) => t <= x.end) ?? fns[fns.length - 1]).at(t);
+  pathCache.set(s, p); return p;
+}
+const lenOf = (s) => (s.keys.length ? s.keys[s.keys.length - 1].t : 0);
+function distToRoute(id, q) {
+  const W = metas[id]?.route; if (!W || W.length < 2) return 0;
+  let best = Infinity;
+  for (let i = 0; i < W.length - 1; i++) {
+    const a = W[i], b = W[i + 1], ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], aq = [q[0] - a[0], q[1] - a[1], q[2] - a[2]];
+    const L = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2, u = L > 1e-9 ? Math.min(1, Math.max(0, (aq[0] * ab[0] + aq[1] * ab[1] + aq[2] * ab[2]) / L)) : 0;
+    best = Math.min(best, Math.hypot(aq[0] - ab[0] * u, aq[1] - ab[1] * u, aq[2] - ab[2] * u));
+  }
+  return best;
+}
+const statsCache = new WeakMap(), segCache = new WeakMap();
+// Speed of each key interval, for evening them out: mean and peak of the move (m/s) and of the turn (deg/s, heading and
+// pitch together), sampled at 30 Hz on the real curve. "load" puts both on one scale, as a share of the limits below
+// (above which a turn judders at 30 fps or a move blurs); the timeline colours each interval by it, red for the
+// shot's busiest interval and green for its calmest.
+const LIM_V = 13, LIM_W = 70;
+function segStats(s) {
+  let r = segCache.get(s); if (r) return r;
+  const p = pathOf(s), K = s.keys; r = [];
+  for (let i = 0; i + 1 < K.length; i++) {
+    const t0 = K[i].t, t1 = K[i + 1].t, n = Math.max(1, Math.round((t1 - t0) * 30)); let d = 0, a = 0, pv = 0, pw = 0, q0 = p(t0);
+    for (let j = 1; j <= n; j++) {
+      const q = p(t0 + ((t1 - t0) * j) / n), dt = (t1 - t0) / n;
+      const dd = Math.hypot(...q.pos.map((x, k) => x - q0.pos[k])), da = Math.hypot(q.yaw - q0.yaw, q.pitch - q0.pitch);
+      d += dd; a += da; pv = Math.max(pv, dd / dt); pw = Math.max(pw, da / dt); q0 = q;
+    }
+    const dt = Math.max(1e-6, t1 - t0), v = d / dt, w = a / dt;
+    r.push({ v, w, pv, pw, load: Math.max(v / LIM_V, w / LIM_W), over: pv > LIM_V * 1.01 || pw > LIM_W * 1.01 });
+  }
+  segCache.set(s, r); return r;
+}
+function statsOf(s) { // max distance from the capture route, and max speed, sampled at 10 Hz
+  let st = statsCache.get(s); if (st) return st;
+  const p = pathOf(s), L = lenOf(s); let dev = 0, sp = 0, prev = null;
+  for (let t = 0; t <= L + 1e-6; t += 0.1) { const q = p(t).pos; dev = Math.max(dev, distToRoute(s.scene, q)); if (prev) sp = Math.max(sp, Math.hypot(q[0] - prev[0], q[1] - prev[1], q[2] - prev[2]) / 0.1); prev = q; }
+  st = { dev, sp }; statsCache.set(s, st); return st;
+}
+
+// ---------- Document, history, saving ----------
+let doc = null, cur = 0, sel = -1, t = 0, dirty = false;
+const undo = [], redo = [];
+const blank = () => ({ shots: [], title: ["", "", ""], end: { lines: [["", "", ""]], url: "toyosato-3dgs.pages.dev" } });
+function normalise(d) {
+  d.shots = (d.shots ?? []).filter((s) => metas[s.scene]?.F); convertDoc(d, metas); // older files: scene viewer coordinates
+  d.title ??= d.shots[0]?.cap ?? ["", "", ""]; d.end ??= blank().end;
+  for (const s of d.shots) { s.cap ??= ["", "", ""]; s.fov ??= 60; s.keys.sort((a, b) => a.t - b.t); }
+  return d;
+}
+function touch(s) { if (s) { pathCache.delete(s); statsCache.delete(s); segCache.delete(s); } }
+function commit(fn, s) { // every edit goes through here: snapshot for undo, apply, mark dirty, redraw
+  undo.push(JSON.stringify(doc)); if (undo.length > 200) undo.shift(); redo.length = 0;
+  fn(); if (s !== undefined) touch(s); else doc.shots.forEach(touch);
+  dirty = true; localStorage.setItem(DRAFT, JSON.stringify(doc)); refresh();
+}
+function restore(json) { doc = normalise(JSON.parse(json)); json = JSON.stringify(doc); doc.shots.forEach(touch); cur = Math.min(cur, Math.max(0, doc.shots.length - 1)); sel = -1; dirty = true; localStorage.setItem(DRAFT, json); refresh(); followPath(); }
+function boardOf(d) {
+  return { fps: FPS, title: d.title, end: d.end, film: d.film, shots: d.shots.map((s) => { // frames in the scene's own viewer coordinates
+    const p = pathOf(s), n = Math.round(lenOf(s) * FPS) + 1, frames = [], F = metas[s.scene].F;
+    for (let i = 0; i < n; i++) { const q = p(i / FPS), v = toView(F, q.pos, q.yaw, q.pitch); frames.push({ pos: v.pos.map((x) => +x.toFixed(4)), dir: v.dir.map((x) => +x.toFixed(5)), fov: +q.fov.toFixed(2) }); }
+    const st = statsOf(s);
+    return { name: s.name, scene: s.scene, cap: s.cap.some((x) => x) ? s.cap : null, cut: s.cut || undefined, capStart: s.capStart, capLen: s.capLen, frames, info: { seconds: lenOf(s), max_dev_m: +st.dev.toFixed(2), max_speed: +st.sp.toFixed(1) } };
+  }) };
+}
+async function save() {
+  const put = (name, body) => fetch(name, { method: "PUT", headers: { "Content-Type": "application/json" }, body });
+  const r1 = await put(KEYS, JSON.stringify(doc, null, 1)), r2 = await put(BOARD, JSON.stringify(boardOf(doc)));
+  if (r1.ok && r2.ok) { dirty = false; localStorage.removeItem(DRAFT); toast(`已儲存 ${KEYS} 與 ${BOARD}`); refresh(); }
+  else toast(`儲存失敗（${r1.status} / ${r2.status}）`);
+}
+async function uploadPhoto(file) { // through edsrv.py into media/, then the document points at it
+  const name = "media/" + file.name.toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+  const r = await fetch(name, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+  if (!r.ok) { toast(`上傳失敗（${r.status}）`); return; }
+  commit(() => { doc.end.photo = name; }); toast(`已上傳 ${name}`);
+}
+async function loadJson(url) { return normalise(await (await fetch(url, { cache: "no-store" })).json()); }
+let toastTimer;
+function toast(s) { const e = $("toast"); e.textContent = s; e.style.opacity = "1"; clearTimeout(toastTimer); toastTimer = setTimeout(() => (e.style.opacity = "0"), 2200); }
+
+// ---------- Camera: following the path, or free ----------
+const cam = { pos: [0, 0, 1.5], yaw: 0, pitch: 0, fov: 60 };
+let free = false;
+function followPath() {
+  const s = doc.shots[cur]; if (!s) return;
+  if (s.keys.length) Object.assign(cam, structuredClone(pathOf(s)(t)));
+  free = false;
+}
+function applyCam() {
+  camera.fov = cam.fov; camera.updateProjectionMatrix();
+  camera.position.fromArray(cam.pos); camera.up.set(0, 0, 1);
+  camera.lookAt(camera.position.clone().add(new THREE.Vector3().fromArray(dirOf(cam.yaw, cam.pitch))));
+}
+const held = new Set();
+let moveSpeed = +(localStorage.getItem("vidSpeed") ?? 3);
+let drag = null;
+view.addEventListener("pointerdown", (e) => {
+  if (play) return;
+  if (e.button !== 0) return;
+  e.preventDefault(); // no text selection or native drag, which can swallow the vertical part of the movement
+  if (e.altKey) { lookAtPick(e); return; }
+  drag = { x: e.clientX, y: e.clientY }; view.setPointerCapture(e.pointerId); view.classList.add("drag");
+});
+view.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  cam.yaw -= (e.clientX - drag.x) * 0.15 * cam.fov / 60; cam.pitch = Math.max(-85, Math.min(85, cam.pitch - (e.clientY - drag.y) * 0.15 * cam.fov / 60));
+  drag = { x: e.clientX, y: e.clientY }; free = true;
+});
+const endDrag = () => { drag = null; view.classList.remove("drag"); };
+view.addEventListener("pointerup", endDrag); view.addEventListener("pointercancel", endDrag); view.addEventListener("lostpointercapture", endDrag);
+view.addEventListener("wheel", (e) => { // wheel: zoom (field of view), 2 deg a notch, 6 with Ctrl
+  if (play) return; e.preventDefault();
+  cam.fov = Math.max(20, Math.min(100, cam.fov + Math.sign(e.deltaY) * (e.ctrlKey ? 6 : 2))); free = true;
+}, { passive: false });
+const raycaster = new THREE.Raycaster();
+function lookAtPick(e) { // Alt+click: turn the camera toward the splat under the pointer
+  const r = renderer.domElement.getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = raycaster.intersectObjects((meshes[shownScene] ?? []), false)[0];
+  if (!hit) { toast("那裡沒有點"); return; }
+  const [y, p] = angOf(hit.point.clone().sub(camera.position).toArray());
+  cam.yaw = cam.yaw + (((y - cam.yaw + 180) % 360) + 360) % 360 - 180; cam.pitch = p; free = true;
+  toast(`看向 (${hit.point.toArray().map((x) => x.toFixed(2)).join(", ")})，距離 ${hit.distance.toFixed(1)} m`);
+}
+
+// ---------- Keys ----------
+const near = (s, time) => s.keys.findIndex((k) => Math.abs(k.t - time) < 0.5 / FPS);
+function setKey() { // K: put the current camera at the playhead (replacing a key that is already there)
+  const s = doc.shots[cur]; if (!s) return;
+  const k = { t: +t.toFixed(3), pos: cam.pos.map((v) => +v.toFixed(3)), yaw: +cam.yaw.toFixed(2), pitch: +cam.pitch.toFixed(2) };
+  if (Math.abs(cam.fov - s.fov) > 0.01) k.fov = +cam.fov.toFixed(1);
+  { const i = near(s, t); if (i >= 0 && s.keys[i].stop) k.stop = true; } // replacing a key keeps its cut
+  commit(() => { const i = near(s, t); if (i >= 0) s.keys[i] = k; else { s.keys.push(k); s.keys.sort((a, b) => a.t - b.t); } sel = s.keys.indexOf(k); }, s);
+  free = false;
+}
+function toggleStop(i) { const s = doc.shots[cur]; const k = s?.keys[i]; if (!k) return; commit(() => { if (k.stop) delete k.stop; else k.stop = true; sel = i; }, s); followPath(); }
+function deleteKey(i) { const s = doc.shots[cur]; if (!s || i < 0 || i >= s.keys.length) return; commit(() => { s.keys.splice(i, 1); sel = -1; }, s); followPath(); }
+function gotoKey(i) { const s = doc.shots[cur]; if (!s?.keys[i]) return; sel = i; t = s.keys[i].t; followPath(); refresh(); }
+function selectShot(i) { if (!doc.shots.length) return; cur = Math.max(0, Math.min(doc.shots.length - 1, i)); sel = -1; t = 0; const s = doc.shots[cur]; loadScene(s.scene); showScene(s.scene); followPath(); refresh(); }
+function newShot() {
+  const s0 = doc.shots[cur], id = s0?.scene ?? sceneList[0].id;
+  const k = { pos: cam.pos.map((v) => +v.toFixed(3)), yaw: +cam.yaw.toFixed(2), pitch: +cam.pitch.toFixed(2) };
+  if (!s0 || !s0.keys.length) { const w = metas[id].route?.[0]; if (w) { k.pos = w.map((v) => +v.toFixed(3)); k.yaw = 0; k.pitch = 0; } }
+  commit(() => { doc.shots.splice(cur + 1, 0, { name: `shot${doc.shots.length + 1}`, scene: id, cap: ["", "", ""], fov: 60, keys: [{ t: 0, ...k }, { t: 5, ...structuredClone(k) }] }); });
+  selectShot(cur + 1);
+}
+
+// ---------- Playback ----------
+let play = null; // null, or { all: bool }
+let tlCache = null, tlVersion = -1;
+function tlNow() { if (tlVersion !== ovVersion || !tlCache) { tlCache = timeline(doc); tlVersion = ovVersion; } return tlCache; } // rebuilt on every edit (refresh)
+const holdOf = () => tlNow().hold;
+let showPhoto = false; // I: the end photo (doc.end.photo) at 50 % over the view, to line the last key up with it
+let showOv = localStorage.getItem("vidOv") !== "0", helpers = true, guides = localStorage.getItem("vidGuides") !== "0";
+function startPlay(all) { if (!doc.shots[cur]) return; if (t >= lenOf(doc.shots[cur]) + (cur === doc.shots.length - 1 ? holdOf() : 0) - 1e-3) t = 0; if (all) t = 0; play = { all }; followPath(); refresh(); }
+function stopPlay() { play = null; followPath(); refresh(); }
+
+// ---------- Helpers drawn in the 3D view: capture route, this shot's path, its keys ----------
+const helperGroup = new THREE.Group(); helperGroup.renderOrder = 10; scene.add(helperGroup);
+const onTop = (m) => { m.depthTest = false; m.depthWrite = false; m.transparent = true; return m; };
+function rebuildHelpers() {
+  helperGroup.clear();
+  const s = doc.shots[cur]; if (!s) return;
+  const W = metas[s.scene]?.route;
+  if (W?.length) helperGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(W.map((w) => new THREE.Vector3(...w))), onTop(new THREE.LineBasicMaterial({ color: 0x4aa3ff, opacity: 0.55 }))));
+  if (s.keys.length > 1) {
+    const p = pathOf(s), pts = []; for (let x = 0; x <= lenOf(s) + 1e-6; x += 0.05) pts.push(new THREE.Vector3(...p(x).pos));
+    helperGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), onTop(new THREE.LineBasicMaterial({ color: 0xffd98a, opacity: 0.9 }))));
+  }
+  s.keys.forEach((k, i) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), onTop(new THREE.MeshBasicMaterial({ color: i === sel ? 0xffffff : 0xffb340 })));
+    m.position.fromArray(k.pos); helperGroup.add(m);
+    const d = dirOf(k.yaw, k.pitch);
+    helperGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([m.position.clone(), m.position.clone().add(new THREE.Vector3(...d).multiplyScalar(0.5))]), onTop(new THREE.LineBasicMaterial({ color: 0xffb340 }))));
+  });
+  helperGroup.children.forEach((c) => (c.renderOrder = 10));
+}
+
+// ---------- Panel and timeline ----------
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const num = (v, d = 2) => (+v).toFixed(d);
+function refresh() { renderPanel(); renderTimeline(); rebuildHelpers(); invalidate(); ovVersion++; }
+function renderPanel() {
+  const s = doc.shots[cur], total = timeline(doc).total, F = settings(doc);
+  // a timing field: data-s = path in doc.film; empty = the default (DEF), shown as the placeholder
+  const fld = (path, step = 0.1, ph) => { const ks = path.split("."), v = ks.reduce((o, k) => o?.[k], doc.film), dv = ph ?? ks.reduce((o, k) => o?.[k], DEF);
+    return `<input type="number" step="${step}" data-s="${path}" value="${v ?? ""}" placeholder="${dv ?? ""}">`; };
+  const shotNum = (k, ph) => `<input type="number" step="0.1" data-f="${k}" value="${s?.[k] ?? ""}" placeholder="${ph}">`;
+  $("panel").innerHTML = `
+    <div id="banner"></div>
+    <div class="row"><button data-a="save" title="Ctrl+S">儲存${dirty ? " *" : ""}</button><button data-a="undo" title="Ctrl+Z">復原</button><button data-a="redo" title="Ctrl+Y">重做</button>
+      <button data-a="base" class="warn">載入基礎版（claude-v1）</button><button data-a="clear" class="warn">清除重來</button></div>
+    <div class="row"><button data-a="playAll" title="P">從頭播放全片</button><button data-a="export">下載 JSON</button><label><button data-a="import">匯入 JSON</button></label>
+      <input type="file" id="file" accept=".json" hidden></div>
+    <h3>段落（全片 ${num(total, 1)} 秒，含片尾停留${total > 90 ? '，<span style="color:var(--bad)">超過 90 秒</span>' : ""}）</h3>
+    <div class="shots">${doc.shots.map((x, i) => { const st = statsOf(x); return `<div class="shot ${i === cur ? "cur" : ""}" data-shot="${i}">
+      <span class="n">${i + 1}</span><span>${esc(x.name)} <span class="n">${esc(x.scene)}</span></span><span>${num(lenOf(x), 1)} s</span>
+      <span class="dev ${st.dev > DEV_WARN ? "bad" : ""}" title="離拍攝路線最遠的距離">偏 ${num(st.dev, 1)} m</span>
+      <span><button data-a="up" data-i="${i}" title="上移">↑</button><button data-a="down" data-i="${i}" title="下移">↓</button><button data-a="dup" data-i="${i}" title="複製">⧉</button><button data-a="del" data-i="${i}" title="刪除">✕</button></span></div>`; }).join("") || '<div class="shot"><span></span><span class="n">（沒有段落）</span></div>'}</div>
+    <div class="row"><button data-a="newShot">＋ 新增段落（用目前鏡頭）</button></div>
+    ${s ? `
+    <h3>第 ${cur + 1} 段</h3>
+    <div class="row">名稱 <input data-f="name" value="${esc(s.name)}" style="width:120px">
+      場景 <select data-f="scene">${sceneList.map((m) => `<option value="${m.id}" ${m.id === s.scene ? "selected" : ""}>${m.id} ${esc(m.name?.zh ?? m.name ?? "")}</option>`).join("")}</select></div>
+    <div class="row">預設視角 <input type="number" data-f="fov" value="${s.fov}" step="1" min="20" max="100">°
+      總長 <input type="number" data-f="len" value="${num(lenOf(s), 2)}" step="0.5" min="0.5"> 秒（等比例縮放關鍵幀時間）</div>
+    <div class="cap">${cur === 0 ? '<div class="help">第一段顯示片頭字卡（見下方），不顯示段落字幕。</div>' : ""}
+      <input data-f="cap0" placeholder="字幕：日文（主要、最大）" value="${esc(s.cap[0])}">
+      <input data-f="cap1" placeholder="字幕：繁體中文（台灣）" value="${esc(s.cap[1])}">
+      <input data-f="cap2" placeholder="字幕：英文（美國）" value="${esc(s.cap[2])}"></div>
+    ${cur > 0 ? `<div class="row"><label><input type="checkbox" data-f="cut" ${s.cut ? "checked" : ""}> 直接切入</label><span class="help">不淡入黑；字幕沿用前面第一個沒勾的段落，這段的字幕不顯示</span></div>
+    <div class="row">字幕從這段（連同後面直接切入的段落）開始後 ${shotNum("capStart", F.cap.start)} 秒出現，顯示 ${shotNum("capLen", "自動")} 秒</div>` : ""}
+    <h3>關鍵幀</h3>
+    <table class="keys"><tr><th>秒</th><th>u</th><th>v</th><th>z</th><th title="0 = +u，90 = +v（往左轉增加）">heading</th><th>pitch</th><th>視角</th><th title="中斷：鏡頭在此停住，前後兩段曲線各自獨立（B）">斷</th><th></th></tr>
+    ${s.keys.map((k, i) => `<tr class="${i === sel ? "sel" : ""}" data-key="${i}">
+      <td><input class="t" type="number" step="0.1" data-k="t" value="${num(k.t, 2)}"></td>
+      ${[0, 1, 2].map((j) => `<td><input type="number" step="0.1" data-k="p${j}" value="${num(k.pos[j], 2)}"></td>`).join("")}
+      <td><input type="number" step="1" data-k="yaw" value="${num(k.yaw, 1)}"></td><td><input type="number" step="1" data-k="pitch" value="${num(k.pitch, 1)}"></td>
+      <td><input type="number" step="1" data-k="fov" value="${k.fov ?? ""}" placeholder="${s.fov}"></td>
+      <td><input type="checkbox" data-k="stop" ${k.stop ? "checked" : ""} title="中斷：鏡頭在此停住，前後兩段曲線各自獨立（B）"></td>
+      <td><button data-a="goKey" data-i="${i}" title="移到這個關鍵幀">▶</button><button data-a="setKeyHere" data-i="${i}" title="用目前鏡頭取代（保留時間）">⟲</button><button data-a="delKey" data-i="${i}" title="刪除">✕</button></td></tr>`).join("")}
+    </table>
+    <div class="row"><button data-a="setKey" title="K">在播放頭設關鍵幀（K）</button><button data-a="follow" title="F">回到路徑（F）</button></div>
+    <div class="help">座標是全區共用的 u, v, z（公尺，與 viewer 的 ?at= 相同），換場景時鏡頭位置不變。heading 0 = +u、90 = +v，往左轉增加；可超過 360（例如 0 → 360 轉一整圈）。偏離拍攝路線超過 ${DEV_WARN} m 時段落會標紅：離路線越遠，重建越容易破。</div>` : ""}
+    <h3>片頭字卡（第一段）</h3>
+    <div class="cap"><input data-f="title0" value="${esc(doc.title[0])}" placeholder="日文"><input data-f="title1" value="${esc(doc.title[1])}" placeholder="繁體中文"><input data-f="title2" value="${esc(doc.title[2])}" placeholder="英文">
+      <input data-s="title.tag" value="${esc(doc.film?.title?.tag ?? "")}" placeholder="小標：${esc(DEF.title.tag)}（輸入一個空格可拿掉）"></div>
+    <div class="set"><span>出現（秒）</span>${fld("title.start")}<span>淡入</span>${fld("title.fadeIn")}
+      <span>消失（秒）</span>${fld("title.end", 0.1, num((doc.shots[0] ? lenOf(doc.shots[0]) : 0) - F.title.endGap, 1) + "（自動）")}<span>淡出</span>${fld("title.fadeOut")}</div>
+    <h3>片尾字卡（最後一段）</h3>
+    <div class="cap">${doc.end.lines.map((l, i) => `<div class="row" style="gap:4px"><span class="n">第 ${i + 1} 行</span>${doc.end.lines.length > 1 ? `<button data-a="delLine" data-i="${i}" title="刪除這行">✕</button>` : ""}</div><input data-f="end${i}_0" value="${esc(l[0])}" placeholder="日文"><input data-f="end${i}_1" value="${esc(l[1])}" placeholder="繁體中文"><input data-f="end${i}_2" value="${esc(l[2])}" placeholder="英文">`).join("")}
+      <div class="row"><button data-a="addLine">＋ 加一行</button></div>
+      <input data-f="url" value="${esc(doc.end.url)}" placeholder="網址（空白則不顯示）"></div>
+    <div class="set"><span>最後一段開始後幾秒出現</span>${fld("end.start")}<span>淡入</span>${fld("end.fadeIn")}</div>
+    <h3>片尾照片</h3>
+    <div class="row">${doc.end.photo ? `<span>${esc(doc.end.photo)}</span><button data-a="delPhoto" class="warn">移除</button>` : '<span class="n">（沒有：片尾字卡停留後結束）</span>'}
+      <button data-a="photo">${doc.end.photo ? "換一張" : "上傳照片"}</button><input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp" hidden></div>
+    ${doc.end.photo ? `<div class="set"><span>鏡頭停住後，標語淡出於</span>${fld("photo.linesOut")}<span>歷時</span>${fld("photo.linesFade")}
+      <span>照片淡入於</span>${fld("photo.start")}<span>歷時</span>${fld("photo.fadeIn")}
+      <span>鏡頭停住後片子再長</span>${fld("photo.hold")}<span></span><span></span></div>
+    <div class="help">照片要和最後一個關鍵幀的畫面對齊：在最後一段按 <kbd>I</kbd> 疊上照片（50%）對位。網址一直留著。</div>`
+    : `<div class="set"><span>鏡頭停住後片子再長</span>${fld("end.hold")}<span></span><span></span></div>`}
+    <h3>整體時間</h3>
+    <div class="set"><span>換場淡入淡出（每側）</span>${fld("fade", 0.05)}<span>最後淡出</span>${fld("finalFade")}
+      <span>字幕預設出現於</span>${fld("cap.start")}<span>最長顯示</span>${fld("cap.max", 0.5)}
+      <span>字幕淡入</span>${fld("cap.fadeIn")}<span>淡出</span>${fld("cap.fadeOut")}</div>
+    <div class="help">時間欄位空白 = 用預設值（灰字）。單位都是秒。</div>
+    <h3>操作</h3>
+    <div class="help">
+      <kbd>拖曳</kbd> 轉頭　<kbd>W A S D</kbd> 移動　<kbd>Space</kbd>/<kbd>Shift</kbd> 上升/下降（<kbd>E</kbd>/<kbd>Q</kbd> 亦可）　<kbd>Ctrl</kbd> 或連按兩下 <kbd>W</kbd> 加速 ${SPRINT} 倍　<kbd>滾輪</kbd> 縮放視角（<kbd>Ctrl</kbd> 加快）　<kbd>[</kbd>/<kbd>]</kbd> 移動速度（目前 ${moveSpeed} m/s）<br>
+      <kbd>-</kbd>/<kbd>=</kbd> 視角　<kbd>Alt+點擊</kbd> 看向那一點<br>
+      <kbd>K</kbd> 設關鍵幀　<kbd>F</kbd> 回到路徑　<kbd>Delete</kbd> 刪除選取的關鍵幀　<kbd>,</kbd>/<kbd>.</kbd> 上/下一個關鍵幀　<kbd>B</kbd> 中斷開關（鏡頭在此停住，前後曲線各自獨立；時間軸上顯示成直條）<br>
+      <kbd>←</kbd>/<kbd>→</kbd> 播放頭 ±1 幀（<kbd>Ctrl</kbd> ±1 秒）　<kbd>Enter</kbd> 播放此段　<kbd>P</kbd> 從頭播全片　<kbd>Esc</kbd> 停止<br>
+      <kbd>PgUp</kbd>/<kbd>PgDn</kbd> 上/下一段　<kbd>O</kbd> 字幕預覽開關　<kbd>G</kbd> 路線與關鍵幀標示開關　<kbd>C</kbd> 中心與三分線開關　<kbd>I</kbd> 疊上片尾照片（50%，對位用）　<kbd>Ctrl+S</kbd> 儲存（要加速後退請先按 S 再按 Ctrl）　<kbd>Ctrl+Z</kbd>/<kbd>Ctrl+Y</kbd> 復原/重做
+    </div>`;
+  const draft = localStorage.getItem(DRAFT);
+  if (draft && !dirty && draft !== JSON.stringify(doc)) { const b = $("banner"); b.style.display = "block"; b.innerHTML = '有上次未儲存的草稿。 <button data-a="draft">載入草稿</button> <button data-a="dropDraft">捨棄</button>'; }
+}
+function renderTimeline() {
+  const s = doc.shots[cur], bar = $("tlbar");
+  if (!s) { bar.innerHTML = ""; $("tlinfo").innerHTML = "沒有段落：按右邊「新增段落」或「載入基礎版」"; return; }
+  const L = lenOf(s), lastShot = cur === doc.shots.length - 1, span = Math.max(1, L + (lastShot ? holdOf() : 3)), X = (x) => `${(x / span) * 100}%`;
+  let h = `<div class="extra" style="left:${X(L)}"></div>`;
+  const seg = segStats(s), lo = Math.min(...seg.map((x) => x.load)), hi = Math.max(...seg.map((x) => x.load));
+  seg.forEach((x, i) => {
+    const r = hi - lo > 1e-6 ? (x.load - lo) / (hi - lo) : 0, wpx = ((s.keys[i + 1].t - s.keys[i].t) / span) * bar.clientWidth;
+    const vs = `${x.v.toFixed(1)} m/s`, ws = `${x.w.toFixed(0)}°/s`;
+    const lab = wpx > 92 ? `${vs} ${ws}` : wpx > 46 ? (x.v / LIM_V >= x.w / LIM_W ? vs : ws) : "";
+    h += `<div class="seg ${x.over ? "over" : ""}" style="left:${X(s.keys[i].t)};width:${X(s.keys[i + 1].t - s.keys[i].t)};background:hsl(${(120 * (1 - r)).toFixed(0)},70%,55%)" title="第 ${i + 1}→${i + 2} 幀
+平均 ${vs}、${ws}
+最高 ${x.pv.toFixed(1)} m/s、${x.pw.toFixed(0)}°/s${x.over ? `
+超過上限（${LIM_V} m/s 或 ${LIM_W}°/s）` : ""}">${lab}</div>`;
+  });
+  for (let x = 0; x <= span; x += span > 20 ? 2 : 1) h += `<div class="tick" style="left:${X(x)}">${x}</div>`;
+  s.keys.forEach((k, i) => (h += `<div class="key ${i === sel ? "sel" : ""} ${k.stop ? "stop" : ""}" data-key="${i}" style="left:${X(k.t)}" title="${num(k.t, 2)} s"></div>`));
+  h += `<div class="ph" style="left:${X(t)}"></div>`;
+  bar.innerHTML = h; bar.dataset.span = span;
+  const st = statsOf(s), dv = distToRoute(s.scene, cam.pos);
+  $("tlinfo").innerHTML = `<b>${cur + 1}. ${esc(s.name)}</b><span>播放頭 <b>${num(t, 2)}</b> / ${num(L, 2)} s</span><span>${free ? '<b style="color:var(--acc)">自由鏡頭</b>（K 存成關鍵幀，F 回到路徑）' : "跟隨路徑"}</span>
+    <span>鏡頭離路線 <b style="color:${dv > DEV_WARN ? "var(--bad)" : "inherit"}">${num(dv, 2)} m</b></span><span>此段最快 ${num(st.sp, 1)} m/s</span>${play ? "<b>▶ 播放中（Esc 停止）</b>" : ""}`;
+}
+let lastInfo = 0, infoStale = true, lastOvKey = "", lastLoading = null, ovVersion = 0;
+const lastPos = new THREE.Vector3(NaN), lastQuat = new THREE.Quaternion(), lastProj = new THREE.Matrix4();
+// Panel events: buttons by data-a, fields by data-f (shot or document) and data-k (key cells).
+$("panel").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-a]"), row = e.target.closest("[data-shot]");
+  if (b) {
+    const a = b.dataset.a, i = +b.dataset.i;
+    if (a === "save") save();
+    else if (a === "undo") { if (undo.length) { redo.push(JSON.stringify(doc)); restore(undo.pop()); } }
+    else if (a === "redo") { if (redo.length) { undo.push(JSON.stringify(doc)); restore(redo.pop()); } }
+    else if (a === "base" || a === "clear") { // two clicks within 3 s, instead of a blocking confirm dialog
+      if (b.dataset.armed) { a === "base" ? loadJson("claude_v1_keys.json").then((d) => commit(() => { doc = d; cur = 0; sel = -1; t = 0; })).then(() => selectShot(0)) : commit(() => { doc.shots = []; cur = 0; sel = -1; t = 0; }); }
+      else { b.dataset.armed = 1; b.classList.add("arm"); b.textContent = "再按一次確認"; setTimeout(() => renderPanel(), 3000); }
+    }
+    else if (a === "playAll") { cur = 0; selectShot(0); startPlay(true); }
+    else if (a === "export") { const u = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1)], { type: "application/json" })); Object.assign(document.createElement("a"), { href: u, download: "keys.json" }).click(); }
+    else if (a === "import") $("file").click();
+    else if (a === "newShot") newShot();
+    else if (a === "up" || a === "down") { const j = i + (a === "up" ? -1 : 1); if (j >= 0 && j < doc.shots.length) { commit(() => { [doc.shots[i], doc.shots[j]] = [doc.shots[j], doc.shots[i]]; }); selectShot(j); } }
+    else if (a === "dup") { commit(() => doc.shots.splice(i + 1, 0, { ...structuredClone(doc.shots[i]), name: doc.shots[i].name + "_2" })); selectShot(i + 1); }
+    else if (a === "del") { if (b.dataset.armed) { commit(() => doc.shots.splice(i, 1)); selectShot(Math.min(cur, doc.shots.length - 1)); } else { b.dataset.armed = 1; b.classList.add("arm"); b.textContent = "確認"; setTimeout(() => renderPanel(), 3000); } }
+    else if (a === "goKey") gotoKey(i);
+    else if (a === "setKeyHere") { const s = doc.shots[cur]; t = s.keys[i].t; setKey(); }
+    else if (a === "delKey") deleteKey(i);
+    else if (a === "setKey") setKey();
+    else if (a === "follow") { followPath(); refresh(); }
+    else if (a === "addLine") commit(() => doc.end.lines.push(["", "", ""]));
+    else if (a === "delLine") commit(() => doc.end.lines.splice(i, 1));
+    else if (a === "photo") $("photoFile").click();
+    else if (a === "delPhoto") { if (b.dataset.armed) commit(() => delete doc.end.photo); else { b.dataset.armed = 1; b.classList.add("arm"); b.textContent = "再按一次確認"; setTimeout(() => renderPanel(), 3000); } }
+    else if (a === "draft") restore(localStorage.getItem(DRAFT));
+    else if (a === "dropDraft") { localStorage.removeItem(DRAFT); renderPanel(); }
+    e.stopPropagation(); return;
+  }
+  if (row && !e.target.closest("input,select")) selectShot(+row.dataset.shot);
+  const kr = e.target.closest("[data-key]"); if (kr && !e.target.closest("input")) gotoKey(+kr.dataset.key);
+});
+$("panel").addEventListener("change", (e) => {
+  const el = e.target, s = doc.shots[cur];
+  if (el.id === "photoFile") { const f = el.files[0]; if (f) uploadPhoto(f); return; }
+  if (el.dataset.s) { // film timing / title tag: doc.film, only what differs from the default
+    const ks = el.dataset.s.split("."), raw = el.value, val = el.type === "number" ? (raw === "" ? null : +raw) : raw === "" ? null : raw;
+    commit(() => { doc.film ??= {}; let o = doc.film; for (const k of ks.slice(0, -1)) o = o[k] ??= {}; if (val == null) delete o[ks.at(-1)]; else o[ks.at(-1)] = val;
+      for (const k of Object.keys(doc.film)) if (doc.film[k] && typeof doc.film[k] === "object" && !Object.keys(doc.film[k]).length) delete doc.film[k]; });
+    return;
+  }
+  if (el.id === "file") { const f = el.files[0]; if (f) f.text().then((x) => { const d = normalise(JSON.parse(x)); commit(() => { doc = d; }); selectShot(0); }); return; }
+  const f = el.dataset.f, k = el.dataset.k, v = el.value;
+  if (f) commit(() => {
+    if (f === "name") s.name = v;
+    else if (f === "scene") { s.scene = v; loadScene(v); showScene(v); }
+    else if (f === "fov") s.fov = +v || 60;
+    else if (f === "len") { const L = lenOf(s), n = Math.max(0.5, +v); if (L > 0) for (const key of s.keys) key.t = +(key.t * n / L).toFixed(3); t = Math.min(t, n); }
+    else if (f.startsWith("cap")) s.cap[+f[3]] = v;
+    else if (f.startsWith("title")) doc.title[+f[5]] = v;
+    else if (f.startsWith("end")) { const [, li, j] = f.match(/end(\d+)_(\d)/); doc.end.lines[+li][+j] = v; }
+    else if (f === "url") doc.end.url = v;
+    else if (f === "cut") { if (el.checked) s.cut = true; else delete s.cut; }
+    else if (f === "capStart" || f === "capLen") { if (v === "") delete s[f]; else s[f] = +v; }
+  }, s);
+  else if (k) { const i = +el.closest("[data-key]").dataset.key, key = s.keys[i]; commit(() => {
+    if (k === "t") { key.t = Math.max(0, +v); s.keys.sort((a, b) => a.t - b.t); sel = s.keys.indexOf(key); }
+    else if (/^p\d$/.test(k)) key.pos[+k[1]] = +v;
+    else if (k === "fov") { if (v === "") delete key.fov; else key.fov = +v; }
+    else if (k === "stop") { if (el.checked) key.stop = true; else delete key.stop; }
+    else key[k] = +v;
+  }, s); followPath(); }
+  if (f === "scene" || f === "len") followPath();
+});
+// Timeline: click or drag on the bar moves the playhead; dragging a key's diamond moves the key in time.
+$("tlbar").addEventListener("pointerdown", (e) => {
+  const bar = $("tlbar"), r = bar.getBoundingClientRect(), span = +bar.dataset.span, s = doc.shots[cur]; if (!s) return;
+  const at = (ev) => Math.max(0, Math.min(span, ((ev.clientX - r.left) / r.width) * span));
+  const kd = e.target.closest(".key");
+  bar.setPointerCapture(e.pointerId);
+  if (kd) {
+    const i = +kd.dataset.key, key = s.keys[i]; sel = i; let moved = false; const snap = JSON.stringify(doc);
+    const mv = (ev) => { moved = true; const lo = i > 0 ? s.keys[i - 1].t + 1 / FPS : 0, hi = i < s.keys.length - 1 ? s.keys[i + 1].t - 1 / FPS : span;
+      key.t = Math.round(Math.max(lo, Math.min(hi, at(ev))) * FPS) / FPS; t = key.t; touch(s); followPath(); renderTimeline(); };
+    const up = () => { bar.removeEventListener("pointermove", mv); bar.removeEventListener("pointerup", up);
+      if (moved) { undo.push(snap); redo.length = 0; dirty = true; localStorage.setItem(DRAFT, JSON.stringify(doc)); } else gotoKey(i); refresh(); };
+    bar.addEventListener("pointermove", mv); bar.addEventListener("pointerup", up);
+  } else {
+    const mv = (ev) => { t = Math.round(at(ev) * FPS) / FPS; if (!free || ev === e) followPath(); renderTimeline(); };
+    mv(e); const up = () => { bar.removeEventListener("pointermove", mv); bar.removeEventListener("pointerup", up); refresh(); };
+    bar.addEventListener("pointermove", mv); bar.addEventListener("pointerup", up);
+  }
+});
+
+// ---------- Keyboard ----------
+// Movement as in the viewer (fly.js): W A S D, Space up, Shift down (E / Q too), Ctrl or a double-tapped W sprints.
+// Ctrl+S still saves and Ctrl+Z / Ctrl+Y undo / redo; Enter plays the shot (Space is "up" now); Ctrl+arrows step 1 s.
+const MOVE = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "KeyQ", "KeyE"]);
+const SPRINT = 3;
+let tapSprint = false, lastW = -1e9;
+const ctrlHeld = () => held.has("ControlLeft") || held.has("ControlRight");
+addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input,select,textarea")) { if (e.key === "Enter") e.target.blur(); return; }
+  const s = doc.shots[cur], k = e.key, c = e.code, ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && c === "KeyS") { e.preventDefault(); if (!e.repeat) save(); return; }
+  if (ctrl && (c === "KeyZ" || c === "KeyY")) { e.preventDefault(); $("panel").querySelector(`[data-a="${c === "KeyY" || e.shiftKey ? "redo" : "undo"}"]`).click(); return; }
+  if (MOVE.has(c)) { // Space would click a focused button, Ctrl+D / Ctrl+A open a dialog / select the page
+    e.preventDefault(); held.add(c);
+    if (c === "KeyW" && !e.repeat) { const n = performance.now(); if (n - lastW < 280) tapSprint = true; lastW = n; }
+    return;
+  }
+  if (k === "ArrowRight" || k === "ArrowLeft") { if (play) return; e.preventDefault(); t = Math.max(0, t + (k === "ArrowRight" ? 1 : -1) * (ctrl ? 1 : 1 / FPS)); followPath(); renderTimeline(); return; }
+  if (ctrl || e.altKey) return;
+  if (k === "Enter") { e.preventDefault(); play ? stopPlay() : startPlay(false); }
+  else if (k === "Escape") stopPlay();
+  else if (k === "p" || k === "P") { selectShot(0); startPlay(true); }
+  else if (play) return;
+  else if (k === "k" || k === "K") setKey();
+  else if (k === "f" || k === "F") { followPath(); refresh(); }
+  else if (k === "b" || k === "B") toggleStop(sel >= 0 ? sel : s ? near(s, t) : -1);
+  else if (k === "Delete" || k === "Backspace") deleteKey(sel >= 0 ? sel : s ? near(s, t) : -1);
+  else if ((k === "," || k === ".") && s?.keys.length) { const ks = s.keys.map((x) => x.t); const i = k === "." ? ks.findIndex((x) => x > t + 1e-3) : ks.findLastIndex((x) => x < t - 1e-3); if (i >= 0) gotoKey(i); }
+  else if (k === "PageDown") { e.preventDefault(); selectShot(cur + 1); }
+  else if (k === "PageUp") { e.preventDefault(); selectShot(cur - 1); }
+  else if (k === "o" || k === "O") { showOv = !showOv; localStorage.setItem("vidOv", showOv ? "1" : "0"); }
+  else if (k === "i" || k === "I") { showPhoto = !showPhoto; if (showPhoto && !doc.end.photo) toast("沒有片尾照片（end.photo）"); }
+  else if (k === "g" || k === "G") { helpers = !helpers; invalidate(); }
+  else if (k === "c" || k === "C") { guides = !guides; localStorage.setItem("vidGuides", guides ? "1" : "0"); }
+  else if (k === "[" || k === "]") { moveSpeed = Math.max(0.25, Math.min(16, moveSpeed * (k === "]" ? 1.5 : 1 / 1.5))); moveSpeed = +moveSpeed.toFixed(2); localStorage.setItem("vidSpeed", moveSpeed); renderPanel(); }
+  else if (k === "-" || k === "=") { cam.fov = Math.max(20, Math.min(100, cam.fov + (k === "-" ? 2 : -2))); free = true; }
+});
+addEventListener("keyup", (e) => { held.delete(e.code); if (e.code === "KeyW") tapSprint = false; });
+addEventListener("blur", () => { held.clear(); tapSprint = false; });
+// Ctrl+W cannot be cancelled: ask before the tab closes while Ctrl is held (sprinting with W), as the viewer does.
+addEventListener("beforeunload", (e) => { if (dirty || ctrlHeld()) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---------- Main loop ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const s = doc.shots[cur];
+  if (play && s) {
+    t += dt; const L = lenOf(s), lastShot = cur === doc.shots.length - 1;
+    if (t > L) {
+      if (play.all && !lastShot) { cur++; t = 0; sel = -1; showScene(doc.shots[cur].scene); refresh(); }
+      else if (!(lastShot && t < L + holdOf())) { t = Math.min(t, lastShot ? L + holdOf() : L); stopPlay(); } // the last shot plays on through the end card and photo
+    }
+    if (play) Object.assign(cam, pathOf(doc.shots[cur])(Math.min(t, lenOf(doc.shots[cur]))));
+  } else if (s) {
+    const h = held, f = dirOf(cam.yaw, 0), r = [f[1], -f[0], 0], v = moveSpeed * (ctrlHeld() || tapSprint ? SPRINT : 1) * dt; let m = false;
+    const add = (d, k) => { cam.pos = cam.pos.map((x, i) => x + d[i] * k); m = true; };
+    const fwd = (h.has("KeyW") ? 1 : 0) - (h.has("KeyS") ? 1 : 0), right = (h.has("KeyD") ? 1 : 0) - (h.has("KeyA") ? 1 : 0);
+    const up = (h.has("Space") || h.has("KeyE") ? 1 : 0) - (h.has("ShiftLeft") || h.has("ShiftRight") || h.has("KeyQ") ? 1 : 0);
+    const n = Math.hypot(fwd, right) || 1; // no faster on diagonals
+    if (fwd) add(f, v * fwd / n); if (right) add(r, v * right / n); if (up) add([0, 0, 1], v * up);
+    if (m) free = true;
+  }
+  applyCam();
+  const hv = helpers && !play; if (helperGroup.visible !== hv) { helperGroup.visible = hv; invalidate(); }
+  // The DOM is touched only when what it shows changes, so a still editor does no layout work either.
+  const ovKey = `${cur}|${t}|${!!play}|${showOv}|${guides}|${ovVersion}|${showPhoto}`;
+  if (ovKey !== lastOvKey) {
+    lastOvKey = ovKey;
+    $("safe").style.display = showOv && !play ? "block" : "none";
+    $("guides").style.display = guides && !play ? "block" : "none";
+    const ph = $("ph"); if (doc.end.photo && !ph.src.endsWith(doc.end.photo)) ph.src = doc.end.photo; ph.style.opacity = showPhoto && !play && doc.end.photo ? "0.5" : "0";
+    const tl = tlNow(); film.draw(doc, tl, s && (play || showOv) ? filmAt(doc, tl, tl.starts[cur] + t) : null, { black: !!play });
+  }
+  const loadingNow = [...new Set(doc.shots.filter((x) => !meshes[x.scene]).map((x) => x.scene))].join(", ");
+  if (loadingNow !== lastLoading) { lastLoading = loadingNow; $("msg").textContent = loadingNow ? `載入場景 ${loadingNow}…` : ""; $("msg").style.display = loadingNow ? "block" : "none"; }
+  // Render on demand, as the viewer's frames.js does: only when the camera or projection changed, the page changed
+  // the picture (invalidate), or Spark has something new to show. A sort that is wanted but not yet running only starts
+  // from Spark's update, which runs inside a render, so that also counts.
+  const moved = !camera.position.equals(lastPos) || !camera.quaternion.equals(lastQuat) || !camera.projectionMatrix.equals(lastProj);
+  const sortWaits = spark.sortDirty && !spark.sorting && spark.sortTimeoutId === undefined;
+  if (moved || invalid || spark.dirty || sortWaits) {
+    renderer.render(scene, camera);
+    lastPos.copy(camera.position); lastQuat.copy(camera.quaternion); lastProj.copy(camera.projectionMatrix); invalid = false;
+    infoStale = true;
+  }
+  if (play || (infoStale && now - lastInfo > 200)) { renderTimeline(); lastInfo = now; infoStale = false; }
+}
+
+// ---------- Start: the saved document (keys.json), else the base ----------
+doc = await loadJson(KEYS).catch(() => (DOCN ? Promise.reject() : loadJson("claude_v1_keys.json"))).catch(() => blank());
+if (DOCN) document.title += `（${DOCN}）`;
+// The loop starts only now that doc exists. three.js stops requesting frames once the loop throws, so an error in one
+// frame is reported here instead of freezing the editor for good.
+renderer.setAnimationLoop((now) => { try { frame(now); } catch (err) { console.error(err); $("msg").style.display = "block"; $("msg").textContent = `錯誤：${err.message}`; } });
+refresh();
+if (doc.shots.length) selectShot(0);
+for (const id of new Set(doc.shots.map((s) => s.scene))) await loadScene(id); // the rest load in order, for whole-video playback
+</script>
+</body></html>

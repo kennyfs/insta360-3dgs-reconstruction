@@ -1,0 +1,113 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>render</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/", "@sparkjsdev/spark": "./lib/spark.module.js" } }</script>
+</head><body>
+<script type="module">
+// Offline renderer for the release video: one scene from scenes.json, every part loaded without LoD, and a frame is
+// drawn only once Spark has sorted the splats for that exact pose, so no frame shows a stale order or a lowered
+// resolution. Driven over CDP by render.mjs: await window.R.load(id), then await window.R.frame(pos, dir, fov) per
+// frame and a screenshot.
+import * as THREE from "three";
+import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+const W = 1920, H = 1080;
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(W, H);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111111);
+const camera = new THREE.PerspectiveCamera(60, W / H, 0.02, 500);
+const metas = await (await fetch("scenes.json", { cache: "no-store" })).json();
+const q = new URLSearchParams(location.search);
+const meta = metas.find((m) => m.id === q.get("scene"));
+const ext = q.get("ext") === "1" ? true : q.get("ext") === "0" ? false : !!meta.ext;
+const spark = new SparkRenderer({ renderer, blurAmount: 0.3, lodRaycast: 0, accumExtSplats: ext, enableLod: false, minSortIntervalMs: 0 });
+scene.add(spark);
+function setSky(cfg) { // same as index.html
+  if (!cfg?.url) return Promise.resolve();
+  return new Promise((res) => {
+    const tex = new THREE.TextureLoader().load(cfg.url, res); tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+    const m = new THREE.Matrix3().fromArray(cfg.m ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]).transpose();
+    const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false,
+      uniforms: { map: { value: tex }, M: { value: m } },
+      vertexShader: "varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
+      fragmentShader: `uniform sampler2D map; uniform mat3 M; varying vec3 vDir;
+        void main() { vec3 d = normalize(M * normalize(vDir));
+          vec2 uv = vec2(atan(d.x, d.z) / 6.28318530718 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
+          gl_FragColor = vec4(texture2D(map, uv).rgb, 1.0);
+          #include <colorspace_fragment>
+        }` });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), mat);
+    sky.renderOrder = -1; sky.frustumCulled = false; sky.onBeforeRender = () => sky.position.copy(camera.position);
+    scene.add(sky);
+  });
+}
+const tick = () => new Promise((r) => requestAnimationFrame(() => r()));
+async function settle() {
+  // Render until Spark has nothing left to do for this view: no sort running or wanted, and nothing new to show.
+  for (let i = 0; i < 600; i++) {
+    renderer.render(scene, camera);
+    await tick();
+    if (!spark.sorting && !spark.sortDirty && spark.sortTimeoutId === undefined) {
+      renderer.render(scene, camera); await tick();
+      if (!spark.sorting && !spark.sortDirty) return i;
+    }
+  }
+  return -1;
+}
+window.R = {
+  meta,
+  async load() {
+    const t0 = performance.now();
+    const parts = meta.parts ?? (meta.urls ?? [meta.url]).map((url) => ({ url }));
+    await setSky(meta.sky);
+    await Promise.all(parts.map(async (p) => {
+      const m = new SplatMesh({ url: p.url, extSplats: ext });
+      m.quaternion.fromArray(meta.quat); m.position.fromArray(meta.pos);
+      await m.initialized; scene.add(m);
+    }));
+    return { ms: Math.round(performance.now() - t0), parts: parts.length };
+  },
+  async frame(pos, dir, fov = 60) {
+    camera.fov = fov; camera.updateProjectionMatrix();
+    camera.position.fromArray(pos); camera.up.set(0, 1, 0);
+    camera.lookAt(camera.position.clone().add(new THREE.Vector3().fromArray(dir)));
+    return settle();
+  },
+};
+// Picking, for planning shots: the world point under pixel (x, y) of the current frame (1920x1080), or null.
+const raycaster = new THREE.Raycaster();
+window.R.pick = (x, y) => {
+  raycaster.setFromCamera(new THREE.Vector2((x / W) * 2 - 1, -(y / H) * 2 + 1), camera);
+  const hit = raycaster.intersectObjects(scene.children.filter((o) => o instanceof SplatMesh), false)[0];
+  return hit ? { p: hit.point.toArray().map((v) => +v.toFixed(2)), d: +hit.distance.toFixed(2) } : null;
+};
+// Top-down map, for planning routes. M is the scene's to_merged matrix (row-major 4x4), which takes viewer coordinates
+// to the site frame (u along the main corridor, v across it, h up), where the buildings are axis-aligned. Every splat
+// whose centre lies in the height slab [h0, h1] and is not nearly transparent is drawn at its (u, v) with its own
+// colour (averaged per pixel), s pixels per unit, +u right and +v up. Returns a PNG data URL of [u0, u1] x [v0, v1].
+window.R.map = (M, h0, h1, u0, u1, v0, v1, s = 20) => {
+  const w = Math.ceil((u1 - u0) * s), h = Math.ceil((v1 - v0) * s), acc = new Float32Array(w * h * 4), p = new THREE.Vector3();
+  const T = new THREE.Matrix4().set(...M.flat());
+  for (const m of scene.children.filter((o) => o instanceof SplatMesh)) {
+    m.updateMatrixWorld(); const A = T.clone().multiply(m.matrixWorld);
+    m.forEachSplat((i, c, sc, q, op, col) => {
+      if (op < 0.15) return;
+      p.copy(c).applyMatrix4(A);
+      if (p.z < h0 || p.z > h1) return;
+      const px = Math.floor((p.x - u0) * s), py = h - 1 - Math.floor((p.y - v0) * s);
+      if (px < 0 || py < 0 || px >= w || py >= h) return;
+      const k = (py * w + px) * 4; acc[k] += col.r; acc[k + 1] += col.g; acc[k + 2] += col.b; acc[k + 3] += 1;
+    });
+  }
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const ctx = cv.getContext("2d"), im = ctx.createImageData(w, h);
+  for (let k = 0; k < w * h * 4; k += 4) {
+    const n = acc[k + 3]; im.data[k + 3] = 255; if (!n) continue;
+    const a = Math.min(1, 0.45 + n / 4);
+    for (let j = 0; j < 3; j++) im.data[k + j] = 255 * Math.min(1, Math.max(0, Math.pow(acc[k + j] / n, 0.7))) * a;
+  }
+  ctx.putImageData(im, 0, 0); return cv.toDataURL("image/png");
+};
+window.READY = true;
+</script>
+</body></html>

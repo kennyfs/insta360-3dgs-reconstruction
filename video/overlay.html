@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>overlay</title>
+<style>
+  /* The film's layers (film.mjs: title, captions, end card, photo, dips to black) alone, at 1920x1080 on a transparent
+     page; overlays.mjs captures one PNG per video frame and make_video.py lays them over the rendered shots. */
+  html,body{margin:0;width:1920px;height:1080px;background:transparent;overflow:hidden}
+  #box{position:fixed;left:0;top:0;width:1920px;height:1080px;container-type:size}
+</style></head><body><div id="box"></div>
+<script type="module">
+import { timeline, at, mount } from "./film.mjs";
+const film = mount(document.getElementById("box"));
+let doc = null, tl = null;
+// O.set(doc): the board without its frames (each shot's length as keys: [{ t: len }]); returns the film length.
+// O.frame(T): draw film time T; returns a key that is the same for frames that look the same.
+window.O = {
+  async set(d) {
+    doc = d; tl = timeline(doc);
+    if (doc.end?.photo) { const im = new Image(); im.src = doc.end.photo; await im.decode(); }
+    film.draw(doc, tl, at(doc, tl, 0)); await document.fonts.ready;
+    const img = document.querySelector(".f-photo"); if (img.src) await img.decode();
+    return tl.total;
+  },
+  frame(T) { const st = at(doc, tl, T); film.draw(doc, tl, st);
+    return JSON.stringify([st.group, ...["black", "cap", "title", "end", "lines", "photo"].map((k) => +st[k].toFixed(3))]); },
+};
+window.READY = true;
+</script></body></html>

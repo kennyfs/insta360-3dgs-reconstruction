@@ -25,6 +25,9 @@ def main():
                     help="folder with index.html and the modules (default: viewer/ of this repo)")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--out", default="bench.jsonl", help="file that collects the posted bench results")
+    ap.add_argument("--cache-scenes", action="store_true",
+                    help="let the browser cache scenes/ (an hour), so a reload times decoding, not the transfer: "
+                         "adb reverse over Wi-Fi moves about 0.5 MB/s")
     args = ap.parse_args()
     data, code = os.path.abspath(os.path.expanduser(args.data)), os.path.abspath(args.code)
 
@@ -38,7 +41,8 @@ def main():
 
         def end_headers(self):
             # The code changes between runs: a cached module would make an "after" run measure the old code.
-            self.send_header("Cache-Control", "no-store")
+            cache = args.cache_scenes and self.path.split("?", 1)[0].startswith("/scenes/")
+            self.send_header("Cache-Control", "max-age=3600" if cache else "no-store")
             super().end_headers()
 
         def do_POST(self):

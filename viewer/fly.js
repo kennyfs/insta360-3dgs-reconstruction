@@ -18,7 +18,6 @@ export class FlyControls {
     this.keys = new Set();
     this.dx = 0; this.dy = 0;            // accumulated mouse movement since the last update
     this.zoom = 1;                        // set by the page: >1 when zoomed in, so the mouse turns proportionally slower
-    this.locked = false;
     this.dragging = false;
     this.tapSprint = false; this._lastW = -1e9;
     this._e = new THREE.Euler(0, 0, 0, "YXZ");
@@ -36,23 +35,27 @@ export class FlyControls {
         this._lastW = now;
       }
       this.keys.add(e.code);
+      this._guard();
     });
     addEventListener("keyup", (e) => {
       this.keys.delete(e.code);
       if (e.code === "KeyW") this.tapSprint = false;
+      this._guard();
     });
-    addEventListener("blur", () => { this.keys.clear(); this.tapSprint = false; });
-    // Ctrl+W cannot be cancelled outside fullscreen: ask before the tab closes while Ctrl is held.
-    addEventListener("beforeunload", (e) => {
-      if (this.keys.has("ControlLeft") || this.keys.has("ControlRight")) { e.preventDefault(); e.returnValue = ""; }
-    });
+    addEventListener("blur", () => { this.keys.clear(); this.tapSprint = false; this._guard(); });
 
     canvas.addEventListener("click", () => { if (!this.locked) this.lock(); });
-    document.addEventListener("pointerlockchange", () => {
-      this.locked = document.pointerLockElement === canvas;
-      if (!this.locked) { this.keys.clear(); this.tapSprint = false; }
+    const sync = () => {
+      if (!this.locked) { this.keys.clear(); this.tapSprint = false; this._guard(); }
       onLockChange?.(this.locked);
-    });
+    };
+    document.addEventListener("pointerlockchange", sync);
+    // Leaving the page (a mouse's back button, then forward) ends the pointer lock without a pointerlockchange event
+    // when the browser keeps the page in its back/forward cache. A cached "locked" flag then stayed true on return: the
+    // free cursor still turned the view, a click did not lock again and Esc had nothing to release. So "locked" asks the
+    // document (a getter below), and a page shown again, or hidden, starts over with no keys held and no drag.
+    addEventListener("pageshow", () => { this.dragging = false; this.dx = this.dy = 0; this.keys.clear(); this._guard(); sync(); });
+    addEventListener("pagehide", () => { this.dragging = false; this.keys.clear(); this.tapSprint = false; });
     document.addEventListener("pointerlockerror", () => onLockChange?.(false));
     document.addEventListener("mousemove", (e) => {
       if (this.locked || this.dragging) { this.dx += e.movementX; this.dy += e.movementY; }
@@ -64,6 +67,21 @@ export class FlyControls {
       else navigator.keyboard?.unlock?.();
     });
   }
+
+  // Ctrl+W cannot be cancelled outside fullscreen: ask before the tab closes while Ctrl is held. The listener is there
+  // only while Ctrl is down, as web.dev advises: a page with a beforeunload listener may be left out of the back/forward
+  // cache (Firefox), and then the back button and forward again reload and decode the whole scene (9 s on a desktop
+  // for the merged site) instead of showing it at once.
+  _guard() {
+    const want = this.sprintKey;
+    if (want === !!this._unload) return;
+    if (want) { this._unload = (e) => { e.preventDefault(); e.returnValue = ""; }; addEventListener("beforeunload", this._unload); }
+    else { removeEventListener("beforeunload", this._unload); this._unload = null; }
+  }
+
+  get sprintKey() { return this.keys.has("ControlLeft") || this.keys.has("ControlRight"); }
+
+  get locked() { return !!this.canvas && document.pointerLockElement === this.canvas; }
 
   lock() {
     const el = this.canvas;
@@ -80,7 +98,7 @@ export class FlyControls {
     else document.documentElement.requestFullscreen?.().catch(() => {});
   }
 
-  get sprinting() { return this.keys.has("ControlLeft") || this.keys.has("ControlRight") || this.tapSprint; }
+  get sprinting() { return this.sprintKey || this.tapSprint; }
 
   // Call once per frame; dt in seconds. World up is +Y (the splat mesh is levelled).
   update(camera, dt) {
