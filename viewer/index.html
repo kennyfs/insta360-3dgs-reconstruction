@@ -85,6 +85,7 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x111111);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.02, 500);
+const FOV0 = camera.fov;
 // blurAmount: trained with gsplat antialiased mode. lodRaycast: 0 because nothing here raycasts; Spark would otherwise
 // run a second LoD pass for it twice a second.
 // ?ext=1: Spark's extended splat format (float32 centers) instead of its packed one, which stores a splat's center as
@@ -110,10 +111,11 @@ $("loadtxt").textContent = L.loading; document.documentElement.lang = lang; docu
 const SPEED_MIN = 1.5, SPEED_MAX = 9, SPEED_DEFAULT = 3;
 let speed = SPEED_DEFAULT;
 // touch devices (or ?joy=1): floating move stick on the left half, up/down buttons bottom right, drag the view on the right half,
-// pinch to move forward/back (joystick.js). Desktop: Minecraft-style flight (fly.js).
+// pinch to zoom (joystick.js). Desktop: Minecraft-style flight (fly.js).
 const touch = shouldShowJoysticks();
 const frames = new Frames({ renderer, spark, camera, params, touch }); // when to render, at which resolution, quality presets
-const joy = touch ? new Joysticks({ canvas: renderer.domElement, getSpeed: () => speed, labels: [L.joyMove, L.joyLook] }) : null;
+const joy = touch ? new Joysticks({ canvas: renderer.domElement, getSpeed: () => speed, labels: [L.joyMove, L.joyLook],
+  onZoom: (k) => setFov(camera.fov * k), onZoomReset: () => setFov(FOV0) }) : null;
 // the page must never zoom (pinch is a camera gesture): Safari ignores user-scalable=no, so also block its gesture
 // events and multi-finger touchmove defaults
 for (const t of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(t, (e) => e.preventDefault(), { passive: false });
@@ -162,9 +164,9 @@ $("quality").onchange = () => { frames.setQuality($("quality").value); saveQuali
 function setSpeed(v) { speed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, Number.isFinite(v) ? v : SPEED_DEFAULT));
   $("speed").value = speed; $("speedv").textContent = `${speed.toFixed(1)} m/s`; }
 setSpeed(params.has("speed") ? parseFloat(params.get("speed")) : (() => { try { return parseFloat(localStorage.getItem("speed") ?? ""); } catch { return NaN; } })());
-// wheel = zoom (field of view); the mouse turns proportionally slower when zoomed in. Middle click resets.
-const FOV0 = camera.fov;
-function setFov(f) { camera.fov = Math.min(100, Math.max(12, f)); camera.updateProjectionMatrix(); if (fly) fly.zoom = FOV0 / camera.fov; }
+// wheel (or a pinch on a touch screen) = zoom (field of view); the mouse or a drag turns proportionally slower when
+// zoomed in. Middle click (two quick two-finger taps) resets.
+function setFov(f) { camera.fov = Math.min(100, Math.max(12, f)); camera.updateProjectionMatrix(); if (fly) fly.zoom = FOV0 / camera.fov; if (joy) joy.zoom = FOV0 / camera.fov; }
 renderer.domElement.addEventListener("wheel", (e) => { e.preventDefault(); setFov(camera.fov * (e.deltaY < 0 ? 1 / 1.1 : 1.1)); }, { passive: false });
 renderer.domElement.addEventListener("auxclick", (e) => { if (e.button === 1) { e.preventDefault(); setFov(FOV0); } });
 for (const b of document.querySelectorAll("#hud button, #toggle")) b.addEventListener("click", () => b.blur()); // keep Space for flying
