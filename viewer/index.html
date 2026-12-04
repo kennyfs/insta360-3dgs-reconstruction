@@ -50,7 +50,7 @@
     <button id="next" title="下一個拍攝點 (])">路線 ▶</button>
     <button id="reset" title="回到起點 (0)">起點</button>
   </div>
-  <div class="row"><label for="speed" id="speedl">速度</label><input id="speed" type="range" min="0.3" max="6" step="0.1" value="1.5"><span id="speedv">1.5 m/s</span></div>
+  <div class="row"><label for="speed" id="speedl">速度</label><input id="speed" type="range" min="1.5" max="9" step="0.5" value="3" autocomplete="off"><span id="speedv">3.0 m/s</span></div>
   <div class="row"><label for="quality" id="qualityl">畫質</label><select id="quality"></select></div>
   <div class="row" id="moverow" hidden><label for="move" id="movel">移動方式</label><select id="move"></select></div>
   <div id="help">
@@ -104,7 +104,11 @@ scene.add(spark);
 let lang = pickLang(), L = STR[lang];
 let statFn = null; // re-renders the status line after a language change
 $("loadtxt").textContent = L.loading; document.documentElement.lang = lang; document.title = L.title;
-let speed = 1.5; // m/s
+// Flying speed in m/s: the panel's slider, saved in localStorage like the quality and the movement mode; ?speed= sets
+// it for one visit. Without the stored value a reload showed the browser's restored slider position next to the
+// default's number, and flew at the default. 3 m/s by default: 1.5 felt slow for scenes over a hundred metres long.
+const SPEED_MIN = 1.5, SPEED_MAX = 9, SPEED_DEFAULT = 3;
+let speed = SPEED_DEFAULT;
 // touch devices (or ?joy=1): floating move stick on the left half, up/down buttons bottom right, drag the view on the right half,
 // pinch to move forward/back (joystick.js). Desktop: Minecraft-style flight (fly.js).
 const touch = shouldShowJoysticks();
@@ -155,8 +159,9 @@ $("lang").onchange = () => { lang = $("lang").value; saveLang(lang); applyLang()
 for (const q of QUALITIES) $("quality").add(new Option(q, q));
 $("quality").value = frames.quality;
 $("quality").onchange = () => { frames.setQuality($("quality").value); saveQuality(frames.quality); $("quality").blur(); };
-function setSpeed(v) { speed = Math.min(6, Math.max(0.3, v)); 
+function setSpeed(v) { speed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, Number.isFinite(v) ? v : SPEED_DEFAULT));
   $("speed").value = speed; $("speedv").textContent = `${speed.toFixed(1)} m/s`; }
+setSpeed(params.has("speed") ? parseFloat(params.get("speed")) : (() => { try { return parseFloat(localStorage.getItem("speed") ?? ""); } catch { return NaN; } })());
 // wheel = zoom (field of view); the mouse turns proportionally slower when zoomed in. Middle click resets.
 const FOV0 = camera.fov;
 function setFov(f) { camera.fov = Math.min(100, Math.max(12, f)); camera.updateProjectionMatrix(); if (fly) fly.zoom = FOV0 / camera.fov; }
@@ -381,7 +386,7 @@ async function load(i) {
   manageParts();
   params.set("scene", cur.id); history.replaceState(null, "", `?${params}`); // keeps ?lang and ?joy
 }
-window.viewerDebug = (pos, dir) => (pos && (dir ? goto({ pos, dir }) : camera.position.fromArray(pos)), frames.invalidate(), { dir: camera.getWorldDirection(new THREE.Vector3()).toArray(), collision: collider && moveMode !== "fly" ? moveMode : null, budget: BUDGET, lod: (cur && lodFor(cur)) ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
+window.viewerDebug = (pos, dir) => (pos && (dir ? goto({ pos, dir }) : camera.position.fromArray(pos)), frames.invalidate(), { dir: camera.getWorldDirection(new THREE.Vector3()).toArray(), fov: camera.fov, speed, collision: collider && moveMode !== "fly" ? moveMode : null, budget: BUDGET, lod: (cur && lodFor(cur)) ?? null, cam: camera.position.toArray(), parts: parts.map((p) => ({ url: p.url, state: p.state, n: p.n, d: +partDist(p).toFixed(1) })) }); // for tests (viewer/tools)
 
 for (const [i, m] of metas.entries()) $("scene").add(new Option(sceneName(m), i));
 applyLang();
@@ -396,7 +401,7 @@ $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("reset").onclick = () => { wp = 0; goto(cur.start); };
 $("speed").oninput = () => setSpeed(+$("speed").value);
-$("speed").onchange = () => $("speed").blur();
+$("speed").onchange = () => { try { localStorage.setItem("speed", String(speed)); } catch { /* storage may be blocked */ } $("speed").blur(); };
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
   if (e.key === "[") step(-1); else if (e.key === "]") step(1);
