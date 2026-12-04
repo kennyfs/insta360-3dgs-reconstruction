@@ -167,6 +167,7 @@ $("toggle").onclick = () => $("hud").classList.toggle("hidden");
 if (params.get("hud") === "0") $("hud").classList.add("hidden"); // ?hud=0 starts with the panel hidden
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); frames.invalidate(); });
 document.addEventListener("visibilitychange", () => frames.invalidate()); // the browser may have dropped the canvas content while hidden
+addEventListener("pageshow", () => frames.invalidate()); // back to a page kept in the back/forward cache
 
 let cur = null, parts = [], loadGen = 0, wp = 0;
 // Shared pose across scenes: a scene with "to_merged" (row-major 4x4, its file frame -> the merged frame of the whole site,

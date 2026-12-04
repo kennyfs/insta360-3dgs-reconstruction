@@ -18,7 +18,6 @@ export class FlyControls {
     this.keys = new Set();
     this.dx = 0; this.dy = 0;            // accumulated mouse movement since the last update
     this.zoom = 1;                        // set by the page: >1 when zoomed in, so the mouse turns proportionally slower
-    this.locked = false;
     this.dragging = false;
     this.tapSprint = false; this._lastW = -1e9;
     this._e = new THREE.Euler(0, 0, 0, "YXZ");
@@ -48,11 +47,17 @@ export class FlyControls {
     });
 
     canvas.addEventListener("click", () => { if (!this.locked) this.lock(); });
-    document.addEventListener("pointerlockchange", () => {
-      this.locked = document.pointerLockElement === canvas;
+    const sync = () => {
       if (!this.locked) { this.keys.clear(); this.tapSprint = false; }
       onLockChange?.(this.locked);
-    });
+    };
+    document.addEventListener("pointerlockchange", sync);
+    // Leaving the page (a mouse's back button, then forward) ends the pointer lock without a pointerlockchange event
+    // when the browser keeps the page in its back/forward cache. A cached "locked" flag then stayed true on return: the
+    // free cursor still turned the view, a click did not lock again and Esc had nothing to release. So "locked" asks the
+    // document (a getter below), and a page shown again, or hidden, starts over with no keys held and no drag.
+    addEventListener("pageshow", () => { this.dragging = false; this.dx = this.dy = 0; this.keys.clear(); sync(); });
+    addEventListener("pagehide", () => { this.dragging = false; this.keys.clear(); this.tapSprint = false; });
     document.addEventListener("pointerlockerror", () => onLockChange?.(false));
     document.addEventListener("mousemove", (e) => {
       if (this.locked || this.dragging) { this.dx += e.movementX; this.dy += e.movementY; }
@@ -64,6 +69,8 @@ export class FlyControls {
       else navigator.keyboard?.unlock?.();
     });
   }
+
+  get locked() { return !!this.canvas && document.pointerLockElement === this.canvas; }
 
   lock() {
     const el = this.canvas;
