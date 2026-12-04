@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>宣傳影片 claude-v1 預覽</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#f6f2e9}
+  /* The stage is the 16:9 frame of the finished video; everything inside is sized in cqw so the layout is the same at
+     any window size, and the bars around it are plain black. */
+  #stage{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(100vw,177.78vh);aspect-ratio:16/9;overflow:hidden;container-type:size;background:#000}
+  #stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #hud{position:fixed;left:8px;top:8px;background:rgba(0,0,0,.6);padding:6px 10px;border-radius:6px;font:12px ui-monospace,monospace;white-space:pre;z-index:5}
+  #hud.hidden{display:none}
+  #bar{position:fixed;left:0;right:0;bottom:0;height:14px;cursor:pointer;z-index:5}
+  #bar i{position:absolute;left:0;bottom:0;height:3px;background:#d9b36a;width:0}
+  #bar b{position:absolute;bottom:0;width:1px;height:7px;background:rgba(255,255,255,.5)}
+  #bar.hidden{display:none}
+</style>
+<script type="importmap">{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/", "@sparkjsdev/spark": "./lib/spark.module.js" } }</script>
+</head><body>
+<div id="stage"></div>
+<div id="hud">載入中…</div><div id="bar"><i></i></div>
+<script type="module">
+// Real-time preview of the promo storyboard claude-v1 (claude_v1.json from claude_v1.py; ?board=board.json plays what
+// editor.html saved). One clock runs over the whole
+// film: shots follow each other with a dip to black between places and a straight cut inside a room (shot.cut), a
+// caption stays up across the cuts of its room, the title sits over the opening and the end card over the last shot;
+// all of that, and its timing (board.film), comes from film.mjs, as in the editor and the final render.
+// Keys: Space pause, ← → previous / next shot, 1-9 0 jump, R reload the board, L loop the shot, H hide the panel,
+// F fullscreen; click the bar at the bottom to seek.
+import * as THREE from "three";
+import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
+import { timeline, at, mount, shotAt as shotAtTl } from "./film.mjs";
+const $ = (id) => document.getElementById(id);
+const stage = $("stage");
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+stage.prepend(renderer.domElement);
+const film = mount(stage); // title, captions, end card, photo, dips to black: film.mjs, shared with the editor and make_video
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x111111);
+const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.02, 500);
+function fit() { renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(stage.clientWidth, stage.clientHeight, false); dirty = 30; }
+let dirty = 30;
+addEventListener("resize", fit); fit();
+const spark = new SparkRenderer({ renderer, blurAmount: 0.3, lodRaycast: 0, accumExtSplats: true, enableLod: false });
+scene.add(spark);
+const BOARD = new URLSearchParams(location.search).get("board") ?? "claude_v1.json";
+const metas = Object.fromEntries((await (await fetch("scenes.json", { cache: "no-store" })).json()).map((m) => [m.id, m]));
+let board = await (await fetch(BOARD, { cache: "no-store" })).json();
+const meshes = {}, skies = {};
+function makeSky(cfg) { // same as index.html
+  const tex = new THREE.TextureLoader().load(cfg.url, () => { dirty = 30; }); tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  const m = new THREE.Matrix3().fromArray(cfg.m ?? [1, 0, 0, 0, 1, 0, 0, 0, 1]).transpose();
+  const mat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, uniforms: { map: { value: tex }, M: { value: m } },
+    vertexShader: "varying vec3 vDir; void main() { vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
+    fragmentShader: `uniform sampler2D map; uniform mat3 M; varying vec3 vDir;
+      void main() { vec3 d = normalize(M * normalize(vDir));
+        vec2 uv = vec2(atan(d.x, d.z) / 6.28318530718 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359);
+        gl_FragColor = vec4(texture2D(map, uv).rgb, 1.0);
+        #include <colorspace_fragment>
+      }` });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(100, 48, 24), mat);
+  sky.renderOrder = -1; sky.frustumCulled = false; sky.visible = false; sky.onBeforeRender = () => sky.position.copy(camera.position);
+  scene.add(sky); return sky;
+}
+async function loadScene(id) {
+  if (meshes[id]) return;
+  const meta = metas[id]; meshes[id] = [];
+  if (meta.sky?.url) skies[id] = makeSky(meta.sky);
+  const parts = meta.parts ?? (meta.urls ?? [meta.url]).map((url) => ({ url }));
+  await Promise.all(parts.map(async (p) => {
+    const m = new SplatMesh({ url: p.url, extSplats: true });
+    m.quaternion.fromArray(meta.quat); m.position.fromArray(meta.pos); m.visible = false;
+    await m.initialized; scene.add(m); meshes[id].push(m);
+  }));
+}
+async function loadAll() {
+  const ids = [...new Set(board.shots.map((s) => s.scene))];
+  for (const [i, id] of ids.entries()) { $("hud").textContent = `載入場景 ${i + 1}/${ids.length}…`; await loadScene(id); }
+}
+await loadAll();
+let shown = null;
+function show(id) {
+  if (shown === id) return; shown = id;
+  for (const [k, ms] of Object.entries(meshes)) for (const m of ms) m.visible = k === id;
+  for (const [k, s] of Object.entries(skies)) s.visible = k === id;
+}
+
+let tl, starts = [], total = 0;
+function layout() {
+  tl = timeline(board); starts = tl.starts; total = tl.total;
+  $("bar").querySelectorAll("b").forEach((b) => b.remove());
+  for (const t of starts.slice(1)) { const b = document.createElement("b"); b.style.left = `${(t / total) * 100}%`; $("bar").appendChild(b); }
+}
+layout();
+let T = 0, paused = false, loop = false, hudOn = true;
+const shotAt = (time) => shotAtTl(tl, time);
+function setPose(s, time) { // linear between the 30 fps frames
+  const fr = s.frames, x = Math.min(fr.length - 1, Math.max(0, time * (board.fps ?? 30))), i = Math.floor(x), j = Math.min(fr.length - 1, i + 1), u = x - i;
+  const lerp = (a, b) => a.map((v, k) => v + (b[k] - v) * u);
+  const fov = fr[i].fov ?? 60; if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  camera.position.fromArray(lerp(fr[i].pos, fr[j].pos)); camera.up.set(0, 1, 0);
+  camera.lookAt(camera.position.clone().add(new THREE.Vector3().fromArray(lerp(fr[i].dir, fr[j].dir))));
+}
+function seek(t) { T = Math.min(total, Math.max(0, t)); dirty = 30; }
+addEventListener("keydown", async (e) => {
+  const i = shotAt(T);
+  if (e.key === " ") { if (T >= total) T = 0; paused = !paused; e.preventDefault(); }  // Space at the end plays again
+  else if (e.key === "ArrowRight") seek(starts[Math.min(i + 1, starts.length - 1)]);
+  else if (e.key === "ArrowLeft") seek(starts[T - starts[i] < 1 ? Math.max(0, i - 1) : i]);
+  else if (/^[0-9]$/.test(e.key)) { const k = e.key === "0" ? 9 : +e.key - 1; if (k < starts.length) seek(starts[k]); }
+  else if (e.key === "h" || e.key === "H") { hudOn = !hudOn; $("hud").classList.toggle("hidden", !hudOn); $("bar").classList.toggle("hidden", !hudOn); }
+  else if (e.key === "l" || e.key === "L") loop = !loop;
+  else if (e.key === "f" || e.key === "F") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (e.key === "r" || e.key === "R") {
+    board = await (await fetch(BOARD, { cache: "no-store" })).json(); await loadAll(); layout(); seek(starts[Math.min(i, starts.length - 1)]);
+  }
+  dirty = 30;
+});
+$("bar").addEventListener("click", (e) => seek((e.clientX / innerWidth) * total));
+let last = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  let i = shotAt(T);
+  if (!paused) {
+    T += dt;
+    const end = i === starts.length - 1 ? total : starts[i + 1];
+    if (loop && T >= end) T = starts[i]; else if (T >= total) { T = total; paused = true; }
+    i = shotAt(T);
+  } else if (dirty <= 0 && !spark.sorting && !spark.sortDirty) return;  // paused and settled: draw nothing
+  dirty--;
+  const st = at(board, tl, T), s = board.shots[st.i], t = st.t, len = tl.lens[st.i];
+  show(s.scene); setPose(s, Math.min(t, len)); film.draw(board, tl, st);
+  if (hudOn) {
+    $("hud").textContent = `${board.name ?? BOARD}  ${i + 1}/${starts.length} ${s.name}  ${Math.min(t, len).toFixed(1)} / ${len.toFixed(1)} s   全片 ${T.toFixed(1)} / ${total.toFixed(1)} s${paused ? "  [暫停]" : ""}${loop ? "  [循環]" : ""}\nSpace 暫停  ← → 換段  1-9 0 跳段  L 循環  R 重讀  F 全螢幕  H 隱藏`;
+    $("bar").firstElementChild.style.width = `${(T / total) * 100}%`;
+  }
+  renderer.render(scene, camera);
+});
+window.PV = { get T() { return T; }, seek, pause(p = true) { paused = p; dirty = 30; }, get total() { return total; }, starts, spark };
+</script>
+</body></html>

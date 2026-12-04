@@ -23,3 +23,5 @@ docs/brief_prompt.md
 docs/KAIGAKE_PROMPT.md
 reports/
 .nfs*
+video/lib
+video/__pycache__/
