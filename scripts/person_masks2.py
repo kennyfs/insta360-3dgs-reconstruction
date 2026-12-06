@@ -48,6 +48,14 @@ ap.add_argument("--zone_always", type=float, default=0.5)
 ap.add_argument("--vote_max_area", type=float, default=0.15, help="vote masks skip person boxes larger than this image fraction")
 ap.add_argument("--vote_dir", default="", help="compose: also write ROOT/VOTE_DIR/VIEW/<name>.png = 255 keep, 128 real person "
                 "outside the photographer zone (dilated, valid), 0 other; input of colab/person_vote.py")
+ap.add_argument("--min_conf", type=float, default=0.0, help="non-zone instances also need YOLO conf >= this (zone instances are always real)")
+ap.add_argument("--allow", default="", help="JSON list of verified real-person events {view|views, f0, f1, [box]}; if given, "
+                "non-zone instances are masked ONLY inside an event (box centre inside the event box if one is given)")
+ap.add_argument("--extra", default="", help="dir with extra exclusion masks EXTRA/V/<image>.png (255 = exclude), e.g. a room interior")
+ap.add_argument("--zone_cond", type=float, default=0.0,
+                help=">0: also always-mask pixels inside zone-instance polygons in >= this fraction of the frames that HAVE a "
+                     "zone instance (photographer parts YOLO finds only sometimes, e.g. a backpack under a back-mounted camera)")
+ap.add_argument("--zone_cond_min", type=float, default=0.2, help="apply --zone_cond only if >= this fraction of frames have a zone instance")
 a = ap.parse_args()
 si, sn = map(int, a.shard.split("/"))
 dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -104,6 +112,27 @@ def detect(v):
             n += 1
 
 
+ALLOW = json.load(open(a.allow)) if a.allow else None
+
+
+def allowed(v, f, b):
+    """f: inst JSON path (<stem>_<frame>.jpg.json); b: box. True if inside a verified real-person event."""
+    fr = int(os.path.basename(f).split("_")[1].split(".")[0])
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    for e in ALLOW:
+        vs = e.get("views", [e.get("view")])
+        if (vs != ["*"] and v not in vs) or not (e["f0"] <= fr <= e["f1"]):
+            continue
+        if "box" in e and not (e["box"][0] <= cx <= e["box"][2] and e["box"][1] <= cy <= e["box"][3]):
+            continue
+        if "max_nadir_deg" in e:  # photographer's own feet / hands: box centre within this angle of the rig's down axis
+            d = np.array([(cx - vr.c) / vr.f, (cy - vr.c) / vr.f, 1.0]) @ vr.R_rv[v].T
+            if np.degrees(np.arccos(np.clip(d[1] / np.linalg.norm(d), -1, 1))) > e["max_nadir_deg"]:
+                continue
+        return True
+    return False
+
+
 def compose(v):
     global n
     vr_valid = cv2.imread(os.path.join(a.root, "valid", f"{v}.png"), 0) > 0
@@ -125,21 +154,39 @@ def compose(v):
     freq /= max(1, len(D))
     zone = freq >= a.zone_test
     always = cv2.dilate((freq >= a.zone_always).astype(np.uint8), ker) > 0
+    if a.zone_cond > 0:  # conditional photographer map: P(pixel in a zone instance | frame has a zone instance)
+        acc, nz = np.zeros((H, W), np.float32), 0
+        for d in D.values():
+            m = np.zeros((H, W), np.uint8)
+            for b, polys in zip(d["boxes"], d.get("polys", [[]] * len(d["boxes"]))):
+                x0, y0, x1, y1 = [int(round(t)) for t in b]
+                bz = zone[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
+                if bz.size > 0 and bz.mean() >= 0.3 and polys:
+                    cv2.fillPoly(m, [np.array(q, np.int32) for q in polys], 1)
+            if m.any():
+                acc += m
+                nz += 1
+        if nz >= a.zone_cond_min * max(1, len(D)):
+            cond = acc / nz
+            always |= cv2.dilate((cond >= a.zone_cond).astype(np.uint8), ker) > 0
+            cv2.imwrite(os.path.join(a.root, "masks_train", f"_cond_{v}.png"), (np.clip(cond, 0, 1) * 255).astype(np.uint8))
+        print(f"  {v}: zone instances in {nz}/{len(D)} frames", flush=True)
     cv2.imwrite(os.path.join(a.root, "masks_train", f"_zone_{v}.png"), (np.clip(freq, 0, 1) * 255).astype(np.uint8))
     os.makedirs(os.path.join(a.root, "masks_train", v), exist_ok=True)
     if a.vote_dir:
         os.makedirs(os.path.join(a.root, a.vote_dir, v), exist_ok=True)
-    n_real = n_zone = 0
+    n_real = n_zone = n_extra = 0
     for f, d in D.items():
         real = np.zeros((H, W), np.uint8)
         others = np.zeros((H, W), np.uint8)  # real people outside the photographer zone (votes in person_vote.py)
-        for b, p, polys in zip(d["boxes"], d[a.p_key], d.get("polys", [[]] * len(d["boxes"]))):
+        for b, p, c, polys in zip(d["boxes"], d[a.p_key], d.get("conf", [1.0] * len(d["boxes"])), d.get("polys", [[]] * len(d["boxes"]))):
             x0, y0, x1, y1 = [int(round(t)) for t in b]
             bz = zone[max(0, y0):y1 + 1, max(0, x0):x1 + 1]
             in_zone = bz.size > 0 and bz.mean() >= 0.3
-            if p >= a.p_real or in_zone:
+            other = allowed(v, f, b) if ALLOW is not None else (p >= a.p_real and c >= a.min_conf)
+            if in_zone or other:
                 n_real += 1
-                n_zone += int(in_zone and p < a.p_real)
+                n_zone += int(in_zone and not other)
                 big = (x1 - x0) * (y1 - y0) > a.vote_max_area * W * H  # close-ups are mostly the photographer
                 tgt = [real] if (in_zone or big) else [real, others]
                 for m in tgt:
@@ -149,6 +196,11 @@ def compose(v):
                         m[max(0, y0):y1 + 1, max(0, x0):x1 + 1] = 1
         dil = cv2.dilate(real, ker) > 0
         keep = vr_valid & ~dil & ~nadir & ~always
+        if a.extra:
+            ex = cv2.imread(os.path.join(a.extra, v, os.path.basename(f)[:-5] + ".png"), 0)
+            if ex is not None:
+                keep &= ex == 0
+                n_extra += 1
         cv2.imwrite(os.path.join(a.root, "masks_train", v, os.path.basename(f)[:-5] + ".png"), keep.astype(np.uint8) * 255)
         if a.vote_dir:
             # 128 = other people only: the photographer (zone instances) occludes the floor next to the path in many
@@ -157,7 +209,8 @@ def compose(v):
             vote = np.where(keep, 255, np.where(dil_o & vr_valid, 128, 0)).astype(np.uint8)
             cv2.imwrite(os.path.join(a.root, a.vote_dir, v, os.path.basename(f)[:-5] + ".png"), vote)
         n += 1
-    print(f"compose {v}: {len(D)} images, real instances {n_real} (zone-rescued {n_zone}), always-masked {always.mean():.3f}",
+    print(f"compose {v}: {len(D)} images, real instances {n_real} (zone-rescued {n_zone}), always-masked {always.mean():.3f}, "
+          f"extra masks {n_extra}",
           flush=True)
 
 

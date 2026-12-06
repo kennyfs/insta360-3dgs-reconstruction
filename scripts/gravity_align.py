@@ -20,6 +20,10 @@ ap.add_argument("out")
 ap.add_argument("--view", default="L1C")
 ap.add_argument("--k", type=int, default=16)
 ap.add_argument("--plot", default="")
+ap.add_argument("--init", default="camy", choices=["camy", "pca"],
+                help="initial up: camy = -mean(camera +y) (camera held upright, Toyosato); pca = smallest principal axis of "
+                     "the camera path (walking on floors; for tilted mounts such as Kaigake's backpack pole), sign from camy")
+ap.add_argument("--fwd_view", default="", help="view whose forward axis defines +x (default --view)")
 a = ap.parse_args()
 r = pycolmap.Reconstruction(a.model)
 P = np.array([p.xyz for p in r.points3D.values()])
@@ -35,6 +39,11 @@ for img in r.images.values():
 C, Y = np.array(C), np.array(Y)
 up0 = -Y.mean(0)
 up0 /= np.linalg.norm(up0)
+if a.init == "pca":
+    ev_, EV_ = np.linalg.eigh(np.cov((C - C.mean(0)).T))
+    pc = EV_[:, 0] * np.sign(EV_[:, 0] @ up0)
+    print(f"init pca: path std {np.sqrt(ev_).round(2)}, angle to camy init {np.degrees(np.arccos(np.clip(pc @ up0, -1, 1))):.1f} deg")
+    up0 = pc
 # keep points near the cameras (outdoor far points are noisy)
 cen = C.mean(0)
 dmax = np.percentile(np.linalg.norm(C - cen, axis=1), 100) + 15
@@ -65,7 +74,8 @@ for it in range(6):
 print(f"up0 -> up: {np.degrees(np.arccos(np.clip(up0 @ up, -1, 1))):.2f} deg")
 # rotation world -> aligned with up -> +Z ; x axis = horizontal component of mean camera forward
 f = Y.mean(0) * 0
-F = np.array([img.cam_from_world().rotation.matrix()[2] for img in r.images.values() if img.name.startswith(a.view + "/")]).mean(0)
+fv = a.fwd_view or a.view
+F = np.array([img.cam_from_world().rotation.matrix()[2] for img in r.images.values() if img.name.startswith(fv + "/")]).mean(0)
 xh = F - (F @ up) * up
 xh /= np.linalg.norm(xh)
 yh = np.cross(up, xh)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Joint training of the merged C2 parts after c2_merge.sh (same VM: its sweep stats and data): start = carve 'through',
 # then all views train the union with densification (m2_tune.py --densify), capped scales, per-part colour affine.
-# Env: NAME (as c2_merge), JN (result suffix, j), STEPS (8000), EXTRA. Log /content/c2j_NAME.log; results ws train/out_NAME_j/, Drive gd:work/c2/m_NAME/joint/.
+# Env: NAME (as c2_merge), JN (result suffix, j), STEPS (8000), EXTRA. Log /content/c2j_NAME.log; results ws train/out_NAME_j/, Drive ${GD:-gd:}work/c2/m_NAME/joint/.
 set -a; . /content/code/vm.env; set +a
 NAME=${NAME:-toyo_c2}; JN=${JN:-j}; M=/content/c2/m_$NAME; J=$M/joint${JN#j}
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"

@@ -3,9 +3,11 @@
 Living document. It is written so that a **fresh session** can apply this pipeline to another site captured the same way, for example 旧鎌掛小学校 (Insta360 ONE X2 video plus some photos). Read it together with:
 
 - `docs/INSV_NOTES.md`: the verified details of the ONE X2 file format, lens model and rig convention.
-- `DECISIONS.md`: why things are done this way, with measurements.
-- `PROGRESS.md`: a chronological log.
-- `PLAN.md`: goals and milestones for Toyosato.
+- `sites/<site>/DECISIONS.md`: why things are done this way at that site, with measurements.
+- `sites/<site>/PROGRESS.md`: a chronological log per site.
+- `sites/toyosato/PLAN.md`: goals and milestones for Toyosato.
+
+One repo, one copy of the code; each site has `sites/<site>/` (site.env, docs, data_inventory, viewer/site.json). `env.sh` picks the site from `$SITE` or `.site` (`scripts/site.sh NAME`).
 
 Status markers: ✅ verified in the Toyosato run, 🟡 implemented but not yet validated end to end, ⏳ planned.
 
@@ -21,8 +23,8 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   - Launch heavy jobs with `systemd-run --user --scope -p CPUQuota=2600% -p TasksMax=200 ...` and stop them with `systemctl --user stop run-*.scope`.
   - ffmpeg spawns many threads by default (we saw 78–121). Cap every stage: per-input `-threads 2`, `scale=...:threads=1`, `-filter_threads 2 -filter_complex_threads 2`, and an output `-threads 1`. ✅
   - Measure runnable threads with `grep -l 'State:.R' /proc/PID/task/*/status | wc -l`.
-- **Scratch space.** Home is tiny, so everything big goes to `T=/tmp/$USER/toyosato` (tmpfs on the workstation). Source `~/toyosato/env.sh` first; it sets up the venv in `$T/venv`, the uv cache and thread variables.
-- **Google Drive.** Use rclone remote `gd:` (root = the project folder). Raw inputs are read-only. Working outputs go to `gd:work/`.
+- **Scratch space.** Home is tiny, so everything big goes to `$DATA` (a large local disk, set in `local.env`): the site's workspace `T=$DATA/$SITE`, shared tools in `$ENVD=$DATA/env`. Source `env.sh` first; it picks the site and sets up the venv in `$ENVD/venv`, the uv cache and thread variables.
+- **Google Drive.** Use the site's rclone remote `$GD` (`gd:` for Toyosato, `gk:` for Kaigake; root = the site's Drive folder). Raw inputs are read-only. Working outputs go to `gd:work/`.
 - **colab CLI session state is shared across accounts by default and gets pruned.** `~/.config/colab-cli/sessions.json` is one file for both accounts, and on every sync the CLI deletes local sessions that the *current* account's server does not list. A `new` attempt on account `main` therefore deleted A's running training session, even though the VM kept training. `scripts/colabw` now passes `--config ~/.config/colab-cli/sessions_<acct>.json`. To recover a lost entry, write `{"NAME": {"name": "NAME", "token": "", "url": "", "endpoint": "<endpoint from colab sessions>", "token_expires_at": null, "variant": "GPU", "accelerator": "L4", "machine_shape": "STANDARD"}}` into that file; the CLI refreshes the token and URL from the server.
 - **Colab sessions are reclaimed after about 30 min idle**: a job ended, nothing ran, and the session was gone with a 404. Chain jobs, or accept the cost of re-creating sessions. L4 availability fluctuates. `scripts/colab_get_gpu.sh` retries every few minutes, never spending more than about 60 s per attempt, and launches the job when a session comes up. `scripts/colab_launch.sh` uploads the credentials and code, then starts a job.
 - **Colab.** Use the `colab` CLI through `scripts/colabw` (account `A` by default, `COLAB_ACCOUNT=<account B>` for the other).
@@ -48,7 +50,7 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
   - Building a wheel with `pip wheel` fails because torch 2.14 headers need C++20 (`std::strong_ordering`). Patch `setup.py` to `-std=c++20` for both nvcc and cxx (see `colab/build_gsplat.sh`).
   - Cheapest path, ✅: tar `/root/.cache/torch_extensions` after the first JIT build (13 MB, sm_89) to `gd:work/env/torch_ext_gsplat_sm89.tgz`. `colab/setup_vm.sh` restores it on new L4 VMs.
 
-## 2. Pipeline (scripts in `~/toyosato/scripts`, Colab jobs in `~/toyosato/colab`)
+## 2. Pipeline (scripts in `scripts/`, Colab jobs in `colab/`)
 
 1. **Inventory** (`inventory.py`). Builds `data_inventory/` from the videos and photos. Lens calibration is read from the INSV trailer with telemetry-parser. ✅
 2. **Proxies and contact sheets** (`make_proxies.sh`, `contact_sheets.py`). Crude equirect keyframes, used to index what each segment shows; the result is `docs/coverage_index.md`. ✅
@@ -149,28 +151,25 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
 
 ## 2b. Setting up a new ws machine (what the workstation has; nothing here is on NFS except `~`)
 
-- **Workspace.** `T=/tmp/$USER/<site>` is local to each machine. Copy `env.sh` and change `T`. Home (`~`, NFS) is shared by all ws machines but tiny.
+- **Workspace.** `$DATA` (set in `local.env`) is local to each machine. Home (`~`, NFS) is shared by all ws machines but tiny.
 - **Python venv** (uv, Python 3.12) in `$T/venv`. Install pycolmap 4.2.1, opencv-python(-headless) 5.1, torch 2.15 + torchvision 0.29 from the CPU index, ultralytics 8.4, open-clip-torch 4.2, telemetry-parser 0.4, scipy, matplotlib, pillow, imageio and av (PyAV 19).
   - Prefix pip/uv installs with `systemd-run` limits, because builds spawn many threads.
-- **Models** in `$T/models`:
+- **Models** in `$ENVD/models`:
   - `yolo11l-seg.pt`, from the ultralytics assets release v8.3.0;
   - `vocab_tree_faiss_flickr100K_words256K.bin`, from the COLMAP 3.11.1 release assets;
   - the open_clip cache, filled on first use.
 - **Tools.**
   - ffmpeg and node 26 are system binaries (`/usr/bin`).
-  - rclone is a static binary in `$T/tools`.
-  - The SPZ converter is `$T/tools/spz`. Recreate it with `npm init -y && npm i @sparkjsdev/spark@2.4.0 three@0.180.0`, set `"type": "module"`, and copy `ply2spz.mjs` from `viewer/tools/` in the repo.
+  - rclone is a static binary in `$ENVD/tools`.
+  - The SPZ converter is `$ENVD/tools/spz`. Recreate it with `npm init -y && npm i @sparkjsdev/spark@2.4.0 three@0.180.0`, set `"type": "module"`, and copy `ply2spz.mjs` from `viewer/tools/` in the repo.
 - **Accounts and credentials** live in `~` and are already shared:
   - Colab CLI: `colab`, `agy` in `~/.local/bin`; ADC files in `~/colab_<account>/adc.json` (one per account); session state in `~/.config/colab-cli/sessions_<acct>.json`.
   - rclone config: `~/.config/rclone/rclone.conf`. Remote `gd` has `root_folder_id` set to the Toyosato folder. For another site, add a new remote with the same token and that site's folder id. Do not edit `gd`.
-- **Colab → ws transfers.** The key `$XFER_KEY` is allowed (in `~/.ssh/authorized_keys`, shared over NFS) only as `rrsync -no-del $T/xfer`.
-  - On any ws machine it therefore writes into that machine's own `$T/xfer`. Create that directory on the new machine.
+- **Colab → ws transfers.** The key `$XFER_KEY` is allowed (in `~/.ssh/authorized_keys`, shared over NFS) only as `rrsync -no-del $XFER` (`$DATA/xfer`).
+  - On any ws machine it therefore writes into that machine's own `$XFER`. Create that directory on the new machine.
   - Private settings (paths with the user id, the workstation address `WS_SSH`, Colab account names, the xfer key path) live in the gitignored `local.env` (template: `local.env.example`). `scripts/colab_launch.sh` ships `WS_SSH` to the VM as `vm.env`, and the job scripts rsync to `$WS_SSH`.
-- **Publishing.** The GitHub backup has one branch per site. Run `scripts/install_hooks.sh` once per clone: the hooks run `scripts/privacy_check.sh` against a pattern file kept outside the repo. `\b` in GNU grep does not fire next to CJK characters, so write patterns as `(^|[^a-z0-9_])word([^a-z0-9_]|$)`.
-- **Running two sites at once:**
-  - Give the Colab sessions different name prefixes, and never stop another site's sessions.
-  - Both sites spend CU from the same two accounts.
-  - Clone the repo (`git clone ~/toyosato ~/<site>`) instead of editing the Toyosato working tree.
+- **Publishing.** The GitHub backup is one branch (`main`) for all sites. Run `scripts/install_hooks.sh` once per clone: the hooks run `scripts/privacy_check.sh` against a pattern file kept outside the repo. `\b` in GNU grep does not fire next to CJK characters, so write patterns as `(^|[^a-z0-9_])word([^a-z0-9_]|$)`.
+- **Sites take turns** (one working tree): finish or park one site's jobs before switching with `scripts/site.sh`. All sites spend CU from the same accounts.
 
 ## 3. Site-specific inputs (these change per site)
 
@@ -178,6 +177,169 @@ The user's CLAUDE.md is the authority. The summary below covers the rules that a
 - Frame rate per segment. Toyosato's 087 and 088 were 25 fps rather than 29.97.
 - Scope: cover everything that was captured, not only the areas the user named.
 - Scale and gravity references, such as corridor lengths from public sources (`docs/reference.md`).
+
+## 3b. Kaigake (second site): what differed from Toyosato
+
+- **Input.** One take, `VID_20260628_120306_{00,10}_371.insv`: **24 fps**, 459 s, GOP 12 (Toyosato: 29.97/25 fps, GOP 16).
+  Same camera and factory calibration as Toyosato. All indoors, two floors linked once by a staircase (318–345 s).
+  Six indoor ONE X2 panoramas (already stitched equirects, 6080×3040) of two 2F rooms; three outdoor ones (not used).
+- **Mounting.** The camera sits on a pole on the photographer's backpack, above and behind the head, tilted about
+  40–50° from the Toyosato hold. L0D looks forward and roughly level, over the back of the head. L1D looks down at the
+  backpack and shoulders, and L1C sometimes catches the feet.
+  - Consequences: rig +y is not world down, so use `gravity_align.py --init pca` (smallest principal axis of the camera
+    path) instead of the camera-y prior. Fly-throughs and the viewer use the forward view `L0D` instead of `L1C`.
+- **Photographer masks.** YOLO finds the head in L0D in 96% of frames, but finds the backpack in L1D in only 41%, and CLIP
+  scores it low (median p 0.27). The Toyosato rule ("box in ≥ 50% of frames → always mask") masked 0% of L1D.
+  - New `person_masks2.py --zone_cond 0.3`: always mask the pixels covered by photographer instances in ≥ 30% of the
+    frames where the photographer was detected. L1D always-masked: 0 → 18%.
+- **SfM without waiting for full detection.** Run CPU YOLO+CLIP on every 10th frame (1,390 images, 6 workers × 4 threads,
+  about 200 s, about 7 img/s, comparable to an L4). `scripts/sfm_masks.py` then builds conservative per-view masks
+  (photographer zone, nadir cone and the subsample's people), so SfM starts while Colab runs full detection.
+- **SfM views and pairs.**
+  - Views: L1C,L0C,L0L,L0R,L0D,L1L,L1R,L1U (L1D is the backpack, L0U points straight up).
+  - Retrieval: a single take has no cross-segment links, and revisits compete with temporal neighbours in the
+    vocab-tree top-k. `run_sfm.py --vocab_min_gap 240 --vocab_keep 6` takes 40 candidates per query, drops those less
+    than 10 s apart and keeps 6. Query views are the level and side views L0D,L1U,L0L,L0R,L1L,L1R.
+- **pycolmap matching runs two thread pools.** The matcher and the geometric verifier each get `num_threads`, so
+  `--threads 26` gave peaks of 53 runnable threads (sampled), well past the 32 limit and close to the account monitor's
+  kill threshold. `run_sfm.py --match_threads` (default `threads // 2`) caps matching; extraction, retrieval and mapping
+  use one pool. Restarting the match step skips pairs already in the database.
+- **Faster view rendering.** `render_views.py --chunk i/n` seeks to the chunk's keyframe and pairs the two lenses by pts.
+  Its output is bit-identical to decoding from the start. Six chunks with `--dec_threads 2 --cv_threads 1` render
+  13,860 views in about 5 min. Keep systemd `TasksMax` ≥ 200: at 120, PyAV thread creation failed with EAGAIN.
+- **Colab.** L4 was often unavailable on both accounts. For detection, T4 is better per CU (measured 7–8 img/s at 1.24 CU/h; Toyosato L4: 6.7 img/s at 2.33 CU/h)
+  A second concurrent session on one account was refused,
+  so run the view groups one after another on the same VM.
+- **Drive.** rclone's shared client_id can hit a project-wide 403 `rateLimitExceeded`. Upload big files with
+  `rclone copyto` and `--tpslimit` (it retries) rather than streaming `rcat`. Colab jobs fall back to rsync-pulling from
+  the workstation's xfer directory.
+
+
+- **A weakly linked room was misplaced by the global mapper; fix it locally, not globally.** The start classroom
+  (0–16.5 s) joins the rest only through a doorway, with few observations at 19.5–21 s. GLOMAP's global positioning
+  put it in the wrong place: the walking speed over 16.5–20 s came out 5× the median (`sfm_checks.py`, speed.png).
+  - What did NOT work: adding exhaustive pairs across the weak link (8–26 s, 95k pairs) and re-running global mapping.
+    The link was fixed, but the new solve broke elsewhere (a 48× jump at 99 s and a 3× scale change after 262 s).
+    Global positioning is not stable under small changes of the view graph on this capture.
+  - What worked: `scripts/reregister_frames.py DB IMAGES MODEL OUT --frames 0-484`. It deregisters the misplaced
+    frames and continues incremental mapping with `fix_existing_frames`, so only those frames are re-registered and
+    refined. 60 rig frames took 13 min; all other poses stay identical. Result: 0 speed jumps.
+  - Run `sfm_checks.py` on every model. A registered-frames count of 100% says nothing about such errors.
+- **Steps must scale with the number of images.** A 3000-step smoke run on all 13,860 images gave fog (PSNR 14.6):
+  each image was seen 0.2 times, so the Gaussians were still the initial dots. Smoke-test on a subset of frames
+  (`TOYO_ONLY`), and size the full run by passes per image (Toyosato M0: 40k steps for 4,730 images, about 8.5 passes).
+- **Colab VM layout** (`scripts/colab_launch.sh`): code in `/content/code` (with `sites/$SITE`), `/content/rclone.conf`,
+  `/content/xfer_key`; `vm.env` exports `SITE`, `GD`, `WS_SSH`. Data and results dirs are named per job.
+
+- **Viewer and publishing.** One viewer (`viewer/`) for all sites. Site texts (title, about line, scene names per
+  language) are `sites/<site>/viewer/site.json`, loaded next to `scenes.json`; `scripts/pages_deploy.sh` copies it into
+  the deploy folder if missing.
+  - `scripts/kai_post.sh RUN` does everything after training on the workstation: install the SOG parts from the VM
+    (or make SPZ parts here), viewer metadata, `scenes.json` with `parts` and `bytes`.
+  - Check the page on a Colab VM (`colab/kai_viewer_check.sh`), not on the workstation CPU.
+  - Publish with `scripts/pages_deploy.sh` (settings in `local.env`). Publish only after the privacy audit
+    (`colab/kai_audit.sh`) passes and the user has approved.
+
+- **Look-alike rooms break the global SfM even when every check passes.** Four similar classrooms along one corridor
+  overlapped in the global model. Some of them also had verified pairs with 2F classrooms. Speed and height checks
+  were clean; the user saw it in the top-down path.
+  - Detect: plot top-down, per time window, the points whose whole track lies in that window
+    (`roomplot`-style; overlapping rectangles = aliasing).
+  - Fix: in a copy of the database, delete `two_view_geometries` rows between different rooms (and between them and
+    later segments) when `|dt| > 8 s`. Keep same-room, corridor-to-corridor and doorway pairs. Then run
+    `reregister_frames.py` on the affected frames with the rest fixed (397 frames took 57 min: every global BA over
+    the full model costs about 10 min).
+  - Also check `SELECT prior_focal_length FROM cameras`. Here it is 0, so all pairs were verified with a fundamental
+    matrix (config 3), which degenerates on planar views. The other site's `reverify_calibrated.py` fixes it.
+- **Do not continue a converged MCMC run with the default schedule.** The means LR (and the MCMC noise, which scales
+  with it) restarts at 100× its final value. Holdout PSNR of the unchanged part fell from 24.6 to 18.8 in 5k steps.
+  A re-posed part needs as many passes as a new run anyway, so after a pose fix that touches a large share of the
+  images, train from scratch.
+- **Air clearing** (`TOYO_AIR_R_M`, `TOYO_AIR_DOWN_M` in the trainer): the photographer is masked in every frame, so
+  floaters grow around the camera path and in the body column below it, exactly where a viewer flies. Every 200
+  steps, splats there are made transparent and MCMC relocates them. Set the column depth below the lowest camera
+  height above the floor (here p10 = 1.31 m → 1.0 m).
+- **Excluding a whole room is too coarse** for a person who must not appear. Triangulate the person and mask a small
+  box fail-closed in all views of the time range (`scripts/box_masks.py`), then drop the splats inside the box.
+
+- **Densified frames (v4) without a new SfM.** `scripts/select_spatial.py` picks frames evenly in space (every 0.1 m of
+  path or 8° of rotation, the sharpest frame mid-bin). `scripts/localize_frames.py` localizes them against the fixed
+  model: SIFT per view, matched to the same view of ±2 registered neighbours, then
+  `estimate_and_refine_generalized_absolute_pose` for the whole rig (self-test: median 0.4 mm, max 0.06°).
+  `scripts/add_localized.py` appends them (skipping frames within 12 of a holdout frame). 1,386 → 5,229 frames.
+  Read the database through read-only sqlite in workers: pycolmap's `Database.open` fails under concurrency.
+- **Spirula (final trainer, run s4).** `colab/kai_chain.sh TRAINER=spirula` (full resolution, `--mask-mode ignore`,
+  `--background-transparency-suppression random`, no skybox indoors).
+  - Size by passes: one step uses views/800 images, so 800 steps = one pass. 4000 steps (5 passes) at 52k views took
+    2 h 14 min on an L4; holdout gains in the last 500 steps were 0.2 dB. Cap 3M.
+  - Resumable: `--steps-per-save 500`; a loop syncs `outputs/run` (the checkpoint is `run.tar`) to Drive every 5 min,
+    and a restart passes `--resume`. The Spirula binary is cached on Drive (the build takes 20–30 min).
+  - Spirula keeps its built-in viewer alive after training by default: pass `--disable-viewer 1 --keep-viewer-alive 0`
+    (the flag needs a value; a bare `--disable-viewer` makes it exit at once). `colab/kai_spguard.py` stops a lingering
+    process anyway.
+  - With a skybox, use `--background-transparency-suppression none`, or the sky never trains (found by the other site).
+  - `colab/kai_midcheck_ply.sh` scores every checkpoint PLY on a fifth of the holdout during training.
+- **Colab reclaims sessions with no kernel activity after about 20–30 min**, even while a detached job runs. Two L4s
+  were lost that way after monitoring switched to a status file pushed by rsync. Run `scripts/kai_watch.sh SESSION RUN`
+  as its own systemd unit: one short exec every 5 min that reads the real status. The workstation's restricted rsync
+  allows one transfer at a time, so concurrent pushes from the VM must retry.
+- **Viewer files are SOG, made on the VM's GPU.** `colab/kai_sog.sh` runs `scripts/kai_scene_parts.sh` (scene coords,
+  staff box exclusion, `OUT_SCALE` 0.95, k-d split at 1M) and `splat-transform -w --sog-version 2`. Spark 2.4 parses
+  only SOG v1/v2; splat-transform ≥ 3.13 writes v3 by default, which renders as long streaks. `kai_post.sh` installs the
+  SOG parts and falls back to SPZ made on the workstation.
+- **No rendering on the workstations** (user rule). Viewer checks run on the VM: `colab/kai_viewer_check.sh` (headless
+  Chromium with ANGLE on Vulkan gets the L4; screenshots along the route plus console errors).
+- **Output scale.** A satellite image with a scale bar showed the reconstruction about 5% too large; `OUT_SCALE=0.95`
+  is applied in post-processing only (viewer speed and eye height).
+- **Published:** https://kaigake-3dgs.pages.dev (s4 only). Redeploy with `VIEWER=$T/deploy scripts/pages_deploy.sh`
+  from a folder that holds only public scenes.
+
+### Privacy exclusions at Kaigake (people and a room)
+- **People: a verified allowlist, not a classifier threshold.** At a site with few visitors, most YOLO hits (conf 0.2)
+  are furniture, bags, tarps, plush toys, standees and posters, and the CLIP real-vs-drawn scores call photographic
+  objects "real" (≈1.0). No threshold on CLIP (v1/v2/v3 prompts, B-32 or L-14) or YOLO confidence separates them
+  from the true cases (a poster scored 0.89 conf, a real reflection 0.56).
+  The workflow that worked:
+  1. Ask the user which real people appear. Here: the photographer, the photographer's reflections, and one staff member.
+  2. `scripts/review_people.py ROOT OUT --tracks --chrono` builds one tile per track of non-zone detections (505 tracks, 8 sheets).
+  3. Write the true events to `data_inventory/people_allow.json` (views, frame range, optional box, optional
+     `max_nadir_deg` for the photographer's own feet near the rig's down axis).
+  4. Compose with `person_masks2.py --mode compose --zone_cond 0.3 --allow data_inventory/people_allow.json`.
+     Zone instances (the photographer's head and backpack) are always masked. Outside the zone, only allowlisted
+     events are masked.
+  Missing a faint reflection leaves a small ghost. Masking a standee in most of its frames deletes it from the model,
+  which is what the user complained about.
+- **A room in use (the staff room) is not modelled at all.** `scripts/room_exclude.py`:
+  1. `probe` builds the corridor frame and suggests the wall offset.
+  2. `make` defines the room box.
+  3. `masks` writes fail-closed exclusion masks: the whole box footprint, in every image that observes an SfM point
+     inside the box, plus neighbours. Compose takes them with `--extra DIR`.
+  4. `points` drops the initial points inside the box.
+  5. `ply` drops the trained Gaussians inside the box.
+  The guarantee comes from the masks, not from step 5: Gaussians on the glass plane can carry the interior's colours.
+  Before sharing anything near the room, check renders from training poses and from novel views straight through the glass.
+
+### Kaigake: what lives where (restore after /tmp is cleared)
+`$T` is tmpfs and gets cleared. Everything needed to continue is on Drive or regenerated by `scripts/kai_restore.sh STAGE...`
+(full restore: `tools state sfm views train out site`). `scripts/kai_backup.sh` re-uploads the bundles that exist only in
+`$T` (run it after changing the SfM model, detections, room boxes or site files).
+
+| What | On Drive (`gk:work/kai/`) | Restore stage |
+|---|---|---|
+| Final SfM model `sfm/rereg2/sparse` + database `sfm/database_noalias.db` + `align3/final.json` | `state/sfm_final.tar.zst` (5.8 GB) | `sfm` |
+| Detections `views*/inst`, `train_v2` (base for `add_localized.py`), `loc_add*.json`, `frames_add*.json`, `sel/`, `room/` (staff box and masks), `review/accepted.json`, `post_s4/`, site `lib/` and `scenes.json` | `state/kai_state.tar.zst` (58 MB) | `state` |
+| View images (13,860 + 38,430 added) | `views_L0.tar`, `views_L1.tar`, `kai_views_add_all.tar` | `views` |
+| s4 training input | `train_v4/` | `train` |
+| s4 results: `spirula.ply`, `prune/pruned_2.0.ply` + `importance.pt`, `sog/`, eval, stills, fly-throughs | `out_s4/` | `out` (without the big PLYs) |
+| s4 resumable checkpoint (`run.tar`) | `out_s4/sp_run/` | read by `kai_chain.sh` directly |
+| v3 (previous model): `prune/pruned_2.0.ply`, privacy `audit/`, fly-throughs | `out_v3/` | — |
+| Spirula binary, gsplat JIT cache | `spirula_build.tar`, `../env/torch_ext_gsplat_sm89.tgz` | read by the Colab chain |
+| Python venv, rclone, wrangler, spz, vocab tree | — (network) | `tools` |
+| Raw videos and photos | Drive root (read-only) | `raw` |
+| Logs | — (selected ones in the gitignored `local/logs_kai/`; the Drive folder is shared) | — |
+
+Deleted on 2026-12-03 (in the Drive trash): the smoke, subset and v1 runs except their small stats; v3 checkpoints,
+renders and raw PLY; s4 `ckpts/` (gsplat conversion), `pruned_4.0.ply` and `sp_run/run.ply` (identical to `spirula.ply`).
 
 ## 4. Open issues and next steps
 

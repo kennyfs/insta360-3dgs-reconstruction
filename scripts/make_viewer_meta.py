@@ -19,6 +19,8 @@ ap.add_argument("--url", required=True)
 ap.add_argument("--view", default="L1C")
 ap.add_argument("--every", type=int, default=8)
 ap.add_argument("--eye_drop", type=float, default=0.0, help="lower the eye by this many metres (stick height)")
+ap.add_argument("--scale", type=float, default=1.0, help="uniform output scale about the origin (must match the PLY, "
+                "e.g. a metric correction applied in kai_post.sh)")
 ap.add_argument("--up", default="", help="world up vector 'x,y,z' if the scene is gravity-aligned (e.g. 0,0,1)")
 a = ap.parse_args()
 
@@ -26,6 +28,7 @@ fr = sorted([f for f in json.load(open(a.scene))["frames"] if f["view"] == a.vie
 W = np.array([f["w2c"] for f in fr])
 R, t = W[:, :3, :3], W[:, :3, 3]
 C = -np.einsum("nji,nj->ni", R, t)
+C = C * a.scale
 fwd, down = R[:, 2, :], R[:, 1, :]
 up = np.array([float(v) for v in a.up.split(",")]) if a.up else -down.mean(0)
 up /= np.linalg.norm(up)

@@ -11,5 +11,5 @@ R=$D/outputs/run/run.tar
   for p in $(pgrep -f -- "--data $D --data-format"); do kill $p && echo "stopped spirula $p"; done
   for p in $(pgrep -f "spirula_chain.sh|sync_run.sh"); do
     tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "NAME=$NAME" && kill $p && echo "stopped $p ($(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-60))"; done
-  sleep 3; rclone sync $D/outputs/run gd:work/train/out_$NAME/sp_run --exclude "*.tmp" -q 2>&1 | grep -v client_id
-  echo "$(date +%T) PAUSED; Drive sp_run: $(rclone lsf gd:work/train/out_$NAME/sp_run 2>/dev/null | tr '\n' ' ')"; } > /content/pause_$NAME.log 2>&1
+  sleep 3; rclone sync $D/outputs/run ${GD:-gd:}work/train/out_$NAME/sp_run --exclude "*.tmp" -q 2>&1 | grep -v client_id
+  echo "$(date +%T) PAUSED; Drive sp_run: $(rclone lsf ${GD:-gd:}work/train/out_$NAME/sp_run 2>/dev/null | tr '\n' ' ')"; } > /content/pause_$NAME.log 2>&1

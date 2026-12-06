@@ -4,10 +4,10 @@
 # Usage: scripts/align_scene.sh CONFIG.json ID "NAME" [VIEWER]   (CPU; viewer pose/waypoints copied from toyo_all2)
 # A config's part may carry "ply_merged" (already in the merged frame, e.g. m2_warp output) instead of ply + sim3.
 set -euo pipefail
-source ~/toyosato/env.sh  # T: work dir
+source "$(dirname "$0")/../env.sh"  # T: work dir
 CFG=$1; ID=$2; NAME=$3; V=${4:-$T/viewer}
 W=$T/align/scene_$ID; mkdir -p "$W" "$V/scenes"
-cd ~/toyosato
+cd "$REPO"
 python3 - "$CFG" "$W" <<'PY'
 import json, os, sys
 import numpy as np
@@ -20,7 +20,7 @@ for p in cfg["parts"]:
     print(p["name"], len(A), flush=True)
 json.dump(box, open(os.path.join(w, "part.json"), "w"))
 PY
-for f in "$W"/*.ply; do n=$(basename "$f" .ply); (cd $T/tools/spz && node ply2spz.mjs "$f" "$V/scenes/${ID}_$n.spz"); rm -f "$f"; done
+for f in "$W"/*.ply; do n=$(basename "$f" .ply); (cd $ENVD/tools/spz && node ply2spz.mjs "$f" "$V/scenes/${ID}_$n.spz"); rm -f "$f"; done
 python3 - "$V/scenes.json" "$W/part.json" "$ID" "$NAME" "$V" <<'PY'
 import json, os, sys
 import numpy as np

@@ -1,0 +1,26 @@
+{
+ "title": {
+  "zh-TW": "しゃくなげ學校（旧鎌掛小学校）・3D Gaussian Splatting",
+  "ja": "しゃくなげ學校（旧鎌掛小学校）・3D Gaussian Splatting",
+  "en": "Shakunage Gakkō (Former Kaigake Elementary School) · 3D Gaussian Splatting"
+ },
+ "about": {
+  "zh-TW": "以 Insta360 ONE X2 全景影片重建（2026 年 6 月拍攝），已移除人物。<br>範圍是校舍室內 1F・2F。",
+  "ja": "Insta360 ONE X2 の360°動画から再構成（2026年6月撮影）。人物は除去しています。<br>校舎内の1F・2Fが対象です。",
+  "en": "Reconstructed from Insta360 ONE X2 360° video (captured June 2026), with people removed.<br>It covers the school interior, 1F and 2F."
+ },
+ "scenes": {
+  "zh-TW": {
+   "kaigake_s4": "校舍室內 1F・2F",
+   "kaigake_v3": "校舍室內 1F・2F（舊版）"
+  },
+  "ja": {
+   "kaigake_s4": "校舎内 1F・2F",
+   "kaigake_v3": "校舎内 1F・2F（旧版）"
+  },
+  "en": {
+   "kaigake_s4": "School interior, 1F–2F",
+   "kaigake_v3": "School interior, 1F–2F (previous)"
+  }
+ }
+}

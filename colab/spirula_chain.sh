@@ -20,7 +20,7 @@ B=/content/spirula/src/build_vulkan/spirula
   export LD_LIBRARY_PATH=/usr/lib64-nvidia:$LD_LIBRARY_PATH XDG_RUNTIME_DIR=/tmp
   [ -x $B ] || bash /content/code/colab/spirula_build.sh || { echo SPIRULA_BUILD_FAILED; exit 1; }
   mkdir -p $D $O
-  [ -f $D/scene.json ] || { t=$(date +%s); rclone copy "gd:${DATA_TAR:?}" /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id
+  [ -f $D/scene.json ] || { t=$(date +%s); rclone copy "${GD:-gd:}${DATA_TAR:?}" /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id
     tar xf /content/$(basename $DATA_TAR) -C $D && rm /content/$(basename $DATA_TAR); echo "data $(( $(date +%s)-t ))s"; }
   cd /content/code && python scripts/to_nerfstudio.py $D $D --mask_prefix ${MASK_DIR:-masks_train}/
   # skybox: transparency suppression must be off, or the random per-step background replaces the sky everywhere except
@@ -28,8 +28,8 @@ B=/content/spirula/src/build_vulkan/spirula
   SKYF="--background-transparency-suppression random"
   [ "${SKY:-0}" = 1 ] && SKYF="--background-mode skybox --background-transparency-suppression none"
   RES=""
-  if [ ! -d $D/outputs/run ] && rclone lsf gd:work/train/out_$NAME/sp_run/ -q 2>/dev/null | grep -q .; then
-    mkdir -p $D/outputs/run && rclone copy gd:work/train/out_$NAME/sp_run $D/outputs/run -q 2>&1 | grep -v client_id; echo "restored run from Drive"
+  if [ ! -d $D/outputs/run ] && rclone lsf ${GD:-gd:}work/train/out_$NAME/sp_run/ -q 2>/dev/null | grep -q .; then
+    mkdir -p $D/outputs/run && rclone copy ${GD:-gd:}work/train/out_$NAME/sp_run $D/outputs/run -q 2>&1 | grep -v client_id; echo "restored run from Drive"
   fi
   # a resumable checkpoint is run.tar (save-only-latest) or step-*.ckpt folders
   { [ -f $D/outputs/run/run.tar ] || ls -d $D/outputs/run/step-* >/dev/null 2>&1; } && RES="--resume $D/outputs/run" && echo "RESUME from $D/outputs/run"
@@ -64,6 +64,6 @@ PY
   python render_path.py $D $O/ckpt_scene_clean.pt $O/flythrough.mp4 --frames_dir $O/stills
   NAME=$NAME FRAC=$FRAC bash /content/code/colab/sog_parts.sh || echo SOG_FAILED   # viewer files (parts as SOG)
   rsync -a --exclude 'ckpt_*.pt' --exclude spirula.ply $O/ $WS:train/out_$NAME/ && echo pushed_ws
-  rclone copy $O gd:work/train/out_$NAME --include "*.pt" --include "spirula.ply" -q 2>&1 | grep -v client_id; echo pushed_drive
+  rclone copy $O ${GD:-gd:}work/train/out_$NAME --include "*.pt" --include "spirula.ply" -q 2>&1 | grep -v client_id; echo pushed_drive
 } > $LOG 2>&1
 echo SPIRULA_CHAIN_DONE >> $LOG

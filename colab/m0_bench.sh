@@ -6,7 +6,7 @@ export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyC
 WS=${WS_SSH:?WS_SSH missing (vm.env)}; D=/content/m0; CAP=${CAP:-1500000}; DOWN=${DOWN:-2}
 nproc; free -g | head -2; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 s=$(date +%s); bash /content/code/colab/setup_vm.sh; echo "[setup $(( $(date +%s)-s ))s]"
-s=$(date +%s); mkdir -p $D; rclone copy gd:work/m0/m0_images.tar /content/ -q --drive-chunk-size 128M 2>&1 | grep -v client_id
+s=$(date +%s); mkdir -p $D; rclone copy ${GD:-gd:}work/m0/m0_images.tar /content/ -q --drive-chunk-size 128M 2>&1 | grep -v client_id
 tar xf /content/m0_images.tar -C $D && rm /content/m0_images.tar; rsync -a $WS:m0/scene/ $D/; (cd $D && tar xf masks_train.tar); echo "[data $(( $(date +%s)-s ))s]"
 s=$(date +%s); python -c "
 import torch,gsplat; d='cuda'; N=100

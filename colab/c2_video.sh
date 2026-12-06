@@ -6,7 +6,7 @@ set -a; . /content/code/vm.env; set +a
 export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15"
 NAME=${NAME:?}; V=/content/c2/vid_$NAME; mkdir -p $V/stills
 { cd /content/code/colab
-  [ -n "${PLY_GD:-}" ] && { rclone copyto "gd:$PLY_GD" "$PLY" -q 2>&1 | grep -v client_id; ls -la $PLY; }
+  [ -n "${PLY_GD:-}" ] && { rclone copyto "${GD:-gd:}$PLY_GD" "$PLY" -q 2>&1 | grep -v client_id; ls -la $PLY; }
   python3 - <<PY
 import json, glob, os, numpy as np
 fr = {}; base = None

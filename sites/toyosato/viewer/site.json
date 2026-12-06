@@ -1,0 +1,62 @@
+{
+ "title": {
+  "zh-TW": "豐鄉小學校舊校舍群・3D Gaussian Splatting",
+  "ja": "豊郷小学校旧校舎群・3D Gaussian Splatting",
+  "en": "Toyosato Elementary School, Former School Buildings · 3D Gaussian Splatting"
+ },
+ "about": {
+  "zh-TW": "以 Insta360 ONE X2 全景影片重建（2025 年 6 月拍攝），已移除人物。",
+  "ja": "Insta360 ONE X2 の360°動画から再構成（2025年6月撮影）。人物は除去しています。",
+  "en": "Reconstructed from Insta360 ONE X2 360° video (captured June 2025), with people removed."
+ },
+ "scenes": {
+  "zh-TW": {
+   "m0": "舊圖書館（觀光案內所）1F・2F",
+   "m0c08": "舊圖書館（觀光案內所）1F・2F",
+   "m1_d1": "本館 1F 走廊・講堂",
+   "m1_a1": "本館 1F 展示室",
+   "m1_b1": "本館 2F 走廊 A",
+   "m1_b2": "本館 2F 走廊 B",
+   "m1_c3": "本館 樓上教室",
+   "m1_e1": "本館 入口・樓梯・3F（部室）",
+   "m1_f1": "本館 1F 展示室・走廊・講堂",
+   "m1_x1": "外觀（本館正面・往圖書館的步道）",
+   "m1_g2": "本館 2F 長走廊",
+   "toyo_all": "豐鄉小學校 舊校舍群（全區）",
+   "toyo_all2": "豐鄉小學校 舊校舍群（全區・新合併）",
+   "toyo_c2_j": "豐鄉小學校 舊校舍群（全區）"
+  },
+  "ja": {
+   "m0": "旧図書館（観光案内所）1F・2F",
+   "m0c08": "旧図書館（観光案内所）1F・2F",
+   "m1_d1": "本館 1F 廊下・講堂",
+   "m1_a1": "本館 1F 展示室",
+   "m1_b1": "本館 2F 廊下 A",
+   "m1_b2": "本館 2F 廊下 B",
+   "m1_c3": "本館 上階の教室",
+   "m1_e1": "本館 玄関・階段・3F（部室）",
+   "m1_f1": "本館 1F 展示室・廊下・講堂",
+   "m1_x1": "外観（本館正面・図書館への小道）",
+   "m1_g2": "本館 2F 長廊下",
+   "toyo_all": "豊郷小学校 旧校舎群（全体）",
+   "toyo_all2": "豊郷小学校 旧校舎群（全体・新統合）",
+   "toyo_c2_j": "豊郷小学校 旧校舎群（全体）"
+  },
+  "en": {
+   "m0": "Former Library (Tourist Information), 1F–2F",
+   "m0c08": "Former Library (Tourist Information), 1F–2F",
+   "m1_d1": "Main Building 1F corridor and auditorium",
+   "m1_a1": "Main Building 1F exhibition rooms",
+   "m1_b1": "Main Building 2F corridor A",
+   "m1_b2": "Main Building 2F corridor B",
+   "m1_c3": "Main Building upper-floor classrooms",
+   "m1_e1": "Main Building entrance, stairwell and 3F (club room)",
+   "m1_f1": "Main Building 1F exhibition rooms, corridor and auditorium",
+   "m1_x1": "Exterior: main building front and the path to the library",
+   "m1_g2": "Main Building 2F long corridor",
+   "toyo_all": "Toyosato Elementary School old buildings (whole site)",
+   "toyo_all2": "Toyosato Elementary School old buildings (whole site, new merge)",
+   "toyo_c2_j": "Toyosato Elementary School old buildings (whole site)"
+  }
+ }
+}

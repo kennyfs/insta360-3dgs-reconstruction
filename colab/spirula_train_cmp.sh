@@ -9,7 +9,7 @@ export LD_LIBRARY_PATH=/usr/lib64-nvidia:$LD_LIBRARY_PATH XDG_RUNTIME_DIR=/tmp
 B=/content/spirula/src/build_vulkan/spirula
 {
   mkdir -p /content/m1 $D
-  [ -d /content/m1/images ] || { rclone copy gd:work/m1/m1_images.tar /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id; tar xf /content/m1_images.tar -C /content/m1 && rm /content/m1_images.tar; }
+  [ -d /content/m1/images ] || { rclone copy ${GD:-gd:}work/m1/m1_images.tar /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id; tar xf /content/m1_images.tar -C /content/m1 && rm /content/m1_images.tar; }
   [ -d /content/m1/masks_train ] || { rsync -a $WS:m1/masks_train.tar /content/ && tar xf /content/masks_train.tar -C /content/m1 && rm /content/masks_train.tar; }
   rsync -a $WS:spcmp/$NAME/ $D/ && ln -sfn /content/m1/images $D/images && ln -sfn /content/m1/masks_train $D/masks
   ls $D; nvidia-smi --query-gpu=memory.used,memory.total --format=csv

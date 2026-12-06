@@ -15,13 +15,13 @@ if [ -f "$O/sog/part.json" ]; then
   for f in "$O"/sog/"$NAME"_[0-9]*.sog; do i=${f##*_}; cp "$f" "$SD/${ID}_$i"; done
 else
 EXT=spz
-[ -f "$W/spirula.ply" ] || rclone copy "gd:work/train/out_$NAME/spirula.ply" "$W/" -q 2>&1 | grep -v client_id || true
+[ -f "$W/spirula.ply" ] || rclone copy "${GD:-gd:}work/train/out_$NAME/spirula.ply" "$W/" -q 2>&1 | grep -v client_id || true
 echo '{"transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}' > "$W/identity.json"
 python scripts/ply_unnormalize.py "$W/spirula.ply" "$W/identity.json" "$W/scene.ply" "$O/vote/keep_$FRAC.pt"
 N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); PM=${PART_MAX:-600000}; K=$(( (N + PM - 1) / PM ))
 rm -f "$W"/part_*.ply "$W/part.json"
 python scripts/ply_split.py "$W/scene.ply" "$K" "$W/part"
-for i in $(seq 0 $((K - 1))); do (cd "$T/tools/spz" && node ply2spz.mjs "$W/part_$i.ply" "$SD/${ID}_$i.spz"); done
+for i in $(seq 0 $((K - 1))); do (cd "$ENVD/tools/spz" && node ply2spz.mjs "$W/part_$i.ply" "$SD/${ID}_$i.spz"); done
 rm -f "$W"/part_*.ply
 fi
 if [ -n "${META:-}" ]; then cp "$META" "$W/meta.json"; else

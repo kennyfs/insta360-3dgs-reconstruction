@@ -25,7 +25,7 @@ s=$(t); rsync -a $WS:probe/colab_push.bin /content/pulled.bin && el "the worksta
 
 echo "== colab->Drive upload, 4 parallel parts"
 mkdir -p /content/parts && split -b 128M /content/r512.bin /content/parts/p_
-s=$(t); rclone copy /content/parts gd:work/_smoke/l4parts --transfers 4 --drive-chunk-size 128M -q 2>&1 | grep -v client_id; el "colab->Drive 4x128MB" $s
+s=$(t); rclone copy /content/parts ${GD:-gd:}work/_smoke/l4parts --transfers 4 --drive-chunk-size 128M -q 2>&1 | grep -v client_id; el "colab->Drive 4x128MB" $s
 
 echo "== gsplat wheel"
 pip install -q ninja 2>&1 | tail -1
@@ -49,5 +49,5 @@ print("gsplat toy OK", gsplat.__version__, tuple(img.shape), f"{time.time()-t:.2
 EOF
 echo "== save wheel"
 rsync -a /content/wheels/ $WS:env/wheels/ && echo "wheel -> the workstation ok"
-rclone copy /content/wheels gd:work/env/wheels -q 2>&1 | grep -v client_id; echo "wheel -> Drive done"
+rclone copy /content/wheels ${GD:-gd:}work/env/wheels -q 2>&1 | grep -v client_id; echo "wheel -> Drive done"
 echo "BUILD_DONE"

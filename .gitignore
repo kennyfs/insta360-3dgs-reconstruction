@@ -17,7 +17,9 @@ __pycache__/
 local/
 local.env
 vm.env
-data_inventory/photos.csv
+.site
+sites/*/data_inventory/photos.csv
+sites/*/notes/
 docs/brief_chat.md
 docs/brief_prompt.md
 docs/KAIGAKE_PROMPT.md
@@ -25,3 +27,4 @@ reports/
 .nfs*
 video/lib
 video/__pycache__/
+# private sites (their name, place and notes stay off GitHub): list them in .git/info/exclude, not here

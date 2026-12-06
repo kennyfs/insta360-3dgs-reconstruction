@@ -13,6 +13,6 @@ LOG=${LOG:-/content/m0_full.log}; TAG=${TAG:-full}
   echo "TRAIN_RC=$?"
   ls -la $O/ply $O/stats
   rsync -a --exclude ckpts $O/ $WS:m0/out_$TAG/ && echo pushed_ws
-  rclone copy $O gd:work/m0/out_$TAG --exclude "ckpts/**" --exclude "renders/**" --transfers 4 -q 2>&1 | grep -v client_id; echo pushed_drive
+  rclone copy $O ${GD:-gd:}work/m0/out_$TAG --exclude "ckpts/**" --exclude "renders/**" --transfers 4 -q 2>&1 | grep -v client_id; echo pushed_drive
 } > $LOG 2>&1
 echo FULL_DONE >> $LOG

@@ -3,11 +3,12 @@
 People-free 3D Gaussian Splatting walk-throughs of old Japanese school buildings, reconstructed from Insta360 ONE X2
 360° video (raw dual-fisheye `.insv`, no Insta360 SDK) and viewed in the browser with three.js + Spark (SPZ).
 
-Branches: one per site (`kaigake`: 旧鎌掛小学校, `toyosato`: 豊郷小学校旧校舎群).
+Sites (one copy of the code, a folder per site): `sites/toyosato` (豊郷小学校旧校舎群), `sites/kaigake`
+(しゃくなげ学校（旧鎌掛小学校）). Pick one with `scripts/site.sh NAME` (or `SITE=NAME`); `env.sh` loads its settings.
 
 - Method, pitfalls and setup: `docs/HANDOFF.md`
 - ONE X2 file format, lens model and rig convention: `docs/INSV_NOTES.md`
-- Site log and decisions: `PROGRESS.md`, `DECISIONS.md`
+- Site log and decisions: `sites/<site>/PROGRESS.md`, `sites/<site>/DECISIONS.md`
 
 Pipeline: frame selection → virtual pinhole rig (10 views per frame from the factory calibration) → person masks
 (YOLO11-seg + CLIP re-scoring + photographer zone) → pycolmap/GLOMAP SfM with a rig → gsplat MCMC training on Colab →

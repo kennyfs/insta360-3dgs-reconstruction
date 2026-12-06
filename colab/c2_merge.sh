@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Merge the C2 parts: evidence sweep (merge2.py), start = carve 'through', opacity-only tune (m2_tune.py), review panels,
 # SOG v2 viewer parts (sog_ply.sh). Parts' data must already be in /content/c2/d_<part> (c2_job.sh).
-# Env: TAGS ("e1 g2 x1 f1": gd:work/c2/out_<tag>/ hold the C2 PLYs), NAME (viewer source name, default toyo_c2),
+# Env: TAGS ("e1 g2 x1 f1": ${GD:-gd:}work/c2/out_<tag>/ hold the C2 PLYs), NAME (viewer source name, default toyo_c2),
 #      STEPS (tune steps, 4000), DROP (start carve rules, through,sky,dup,unseen), EXTRA (more m2_tune args). Log /content/c2m_NAME.log; results ws train/out_NAME/.
 set -a; . /content/code/vm.env; set +a
 NAME=${NAME:-toyo_c2}; M=/content/c2/m_$NAME; F=/content/c2/final; I=/content/c2/in
@@ -9,7 +9,7 @@ export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyC
 q() { grep -v client_id; }
 { bash /content/code/colab/setup_vm.sh; mkdir -p $M $F
   PARTS= PREFETCH="f1d e1d g2d x1sky2 m0c08" TAG=mprep_$NAME bash /content/code/colab/c2_job.sh; tail -n 3 /content/c2_mprep_$NAME.log
-  for t in $TAGS; do rclone copy gd:work/c2/out_$t/ $F/ --include "*.ply" --include "*.json" -q 2>&1 | q; done
+  for t in $TAGS; do rclone copy ${GD:-gd:}work/c2/out_$t/ $F/ --include "*.ply" --include "*.json" -q 2>&1 | q; done
   [ -f $F/m0c08.ply ] || cp $I/m0c08.ply $F/; ls -la $F
   python3 - <<PY
 import json; c=json.load(open("$I/c2.json"))

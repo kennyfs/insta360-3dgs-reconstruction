@@ -11,6 +11,7 @@ import sys
 import cv2
 import numpy as np
 import telemetry_parser
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")); from toyo.site import site_file  # noqa: E402
 
 cv2.setNumThreads(2)
 seg, out = sys.argv[1], sys.argv[2]
@@ -19,7 +20,7 @@ src = os.path.join(T, "raw", "insta360_videos")
 f00 = [f for f in os.listdir(src) if f.endswith(f"_00_{seg}.insv")][0]
 f00 = os.path.join(src, f00)
 f10 = f00.replace("_00_", "_10_")
-inv = {v["segment"]: v for v in json.load(open(os.path.join(os.path.dirname(__file__), "..", "data_inventory", "videos.json")))}
+inv = {v["segment"]: v for v in json.load(open(site_file("data_inventory", "videos.json")))}
 num, den = map(int, inv[seg]["files"]["00"]["fps"].split("/"))
 fps = num / den
 nframes = min(inv[seg]["files"]["00"]["nb_frames"], inv[seg]["files"]["10"]["nb_frames"])

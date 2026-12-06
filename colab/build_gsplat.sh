@@ -28,5 +28,5 @@ K=torch.tensor([[300.,0,160],[0,300.,120],[0,0,1]],device=d)[None]
 img,a,_=gsplat.rasterization(m,q,s,o,c,v,K,320,240); torch.cuda.synchronize(); print('gsplat toy OK', tuple(img.shape), round(time.time()-t,2),'s')
 "
 rsync -a /content/wheels/ $WS_SSH:env/wheels/ && echo "wheel -> the workstation"
-rclone copy /content/wheels gd:work/env/wheels -q 2>&1 | grep -v client_id; echo "wheel -> Drive"
+rclone copy /content/wheels ${GD:-gd:}work/env/wheels -q 2>&1 | grep -v client_id; echo "wheel -> Drive"
 echo GSPLAT_BUILD_DONE

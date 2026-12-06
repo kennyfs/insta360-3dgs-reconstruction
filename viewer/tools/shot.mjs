@@ -1,4 +1,4 @@
-// Run from a folder with playwright-core installed (npm install playwright-core; here $T/tools/pw), with CHROME set to a
+// Run from a folder with playwright-core installed (npm install playwright-core; here $ENVD/tools/pw), with CHROME set to a
 // chrome-headless-shell binary (e.g. under ~/.cache/ms-playwright). Software WebGL (SwiftShader) is enough for Spark;
 // the screenshot needs a long timeout because every frame is rendered on the CPU.
 // Headless check of the viewer: shot.mjs URL OUT.png [waitMs] [keys...]  -> screenshot + console errors.

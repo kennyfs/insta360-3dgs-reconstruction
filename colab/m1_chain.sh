@@ -10,7 +10,7 @@ D=/content/m1s_$NAME; O=/content/r_m1_$NAME; LOG=/content/m1_$NAME.log
   bash /content/code/colab/setup_vm.sh
   R=${DROOT:-/content/m1}; MS=${MASK_SITE:-m1}  # image root on the VM; xfer folder with masks_train.tar / masks_vote.tar
   mkdir -p $R $D
-  [ -d /content/m1/images ] || [ "$R" != /content/m1 ] || { rclone copy gd:work/m1/m1_images.tar /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id; tar xf /content/m1_images.tar -C /content/m1 && rm /content/m1_images.tar; }
+  [ -d /content/m1/images ] || [ "$R" != /content/m1 ] || { rclone copy ${GD:-gd:}work/m1/m1_images.tar /content/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id; tar xf /content/m1_images.tar -C /content/m1 && rm /content/m1_images.tar; }
   [ -d $R/images ] || [ "$R" = /content/m1 ] || { rsync -a $WS:$MS/${MS}_images.tar /content/ && tar xf /content/${MS}_images.tar -C $R && rm /content/${MS}_images.tar; }
   for m in masks_train masks_vote; do [ -d $R/$m ] || { rsync -a $WS:$MS/$m.tar /content/ && tar xf /content/$m.tar -C $R && rm /content/$m.tar; }; done
   cd $D && ln -sfn $R/images images && ln -sfn $R/masks_train masks_train && ln -sfn $R/masks_vote masks_vote \
@@ -43,6 +43,6 @@ PY
     python render_path.py $D $O/ckpt_scene_clean.pt $O/flythrough.mp4 --frames_dir $O/stills
   fi
   rsync -a --exclude ckpts --exclude 'ckpt_scene*.pt' $O/ $WS:m1/out_$NAME/ && echo pushed_ws
-  rclone copy $O/ckpts gd:work/m1/out_$NAME/ckpts -q 2>&1 | grep -v client_id; echo pushed_drive_ckpt
+  rclone copy $O/ckpts ${GD:-gd:}work/m1/out_$NAME/ckpts -q 2>&1 | grep -v client_id; echo pushed_drive_ckpt
 } > $LOG 2>&1
 echo M1_CHAIN_DONE >> $LOG

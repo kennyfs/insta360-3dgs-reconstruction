@@ -15,7 +15,7 @@ export RSYNC_RSH="ssh -i /root/.ssh/xfer -o IdentitiesOnly=yes -o StrictHostKeyC
   ST=/content/st/node_modules/.bin/splat-transform
   [ -x $ST ] || { mkdir -p /content/st && cd /content/st && npm init -y >/dev/null && npm install --silent @playcanvas/splat-transform; }
   if [ -n "${PLY_LOCAL:-}" ]; then P=$PLY_LOCAL; else
-    rclone copy "gd:${PLY_GD:?}" $O/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id; P=$O/$(basename $PLY_GD); fi
+    rclone copy "${GD:-gd:}${PLY_GD:?}" $O/ --drive-chunk-size 128M -q 2>&1 | grep -v client_id; P=$O/$(basename $PLY_GD); fi
   cd /content/code
   N=$(grep -a -m1 '^element vertex' $P | awk '{print $3}'); PM=${PART_MAX:-1000000}; K=$(( (N + PM - 1) / PM ))
   rm -f $S/${NAME}_*.sog $S/part_*.ply

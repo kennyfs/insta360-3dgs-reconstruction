@@ -8,10 +8,11 @@ import sys
 
 import cv2
 import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")); from toyo.site import site_file  # noqa: E402
 
 proxy_dir, out_dir, step_s = sys.argv[1], sys.argv[2], float(sys.argv[3])
 segs = sys.argv[4:]
-videos = {v["segment"]: v for v in json.load(open(os.path.join(os.path.dirname(__file__), "..", "data_inventory", "videos.json")))}
+videos = {v["segment"]: v for v in json.load(open(site_file("data_inventory", "videos.json")))}
 os.makedirs(out_dir, exist_ok=True)
 TW, TH, COLS, ROWS = 400, 200, 5, 8
 for seg in segs or sorted(os.listdir(proxy_dir)):

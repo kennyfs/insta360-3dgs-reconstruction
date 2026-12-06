@@ -13,6 +13,7 @@ import json
 import os
 
 import numpy as np
+from .site import site_file
 
 
 def quat_to_R(w, x, y, z):
@@ -64,7 +65,7 @@ class MeiLens:
 
 
 def load_rig(calib_json=None):
-    calib_json = calib_json or os.path.join(os.path.dirname(__file__), "..", "data_inventory", "lens_calib.json")
+    calib_json = calib_json or site_file("data_inventory", "lens_calib.json")
     c = json.load(open(calib_json))
     cams = c["calib"]["Rig"]["projection"]["kind"]["Rig"]["cameras"]
     return [MeiLens(cams[0]), MeiLens(cams[1])]

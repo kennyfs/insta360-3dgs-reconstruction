@@ -12,10 +12,10 @@ python scripts/ply_unnormalize.py "$PLY" "$O/toyo_transform.json" "$W/scene.ply"
 N=$(grep -a -m1 '^element vertex' "$W/scene.ply" | awk '{print $3}'); PM=${PART_MAX:-600000}; K=${PARTS:-$(( (N + PM - 1) / PM ))}
 rm -f "$SD/$ID".spz "$SD/$ID"_[0-9]*.spz "$W"/part_*.ply "$W/part.json"
 if [ "$K" -le 1 ]; then
-  (cd "$T/tools/spz" && node ply2spz.mjs "$W/scene.ply" "$SD/$ID.spz")
+  (cd "$ENVD/tools/spz" && node ply2spz.mjs "$W/scene.ply" "$SD/$ID.spz")
 else
   python scripts/ply_split.py "$W/scene.ply" "$K" "$W/part"
-  for i in $(seq 0 $((K - 1))); do (cd "$T/tools/spz" && node ply2spz.mjs "$W/part_$i.ply" "$SD/${ID}_$i.spz"); done
+  for i in $(seq 0 $((K - 1))); do (cd "$ENVD/tools/spz" && node ply2spz.mjs "$W/part_$i.ply" "$SD/${ID}_$i.spz"); done
   rm -f "$W"/part_*.ply
 fi
 python scripts/make_viewer_meta.py "$XFER/m1/scene_$NAME/scene.json" "$W/meta.json" --id "$ID" --name "${SCENE_NAME:-$ID}" \

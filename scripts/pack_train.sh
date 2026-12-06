@@ -19,7 +19,7 @@ echo "$(wc -l < $L) files"
 S=$(mktemp -d -p $OUT); cp -L $SC/scene.json $SC/points.npy $S/
 tar cf $OUT/${NAME}_data.tar -C $ROOT -T $L -C $S scene.json points.npy; rm -rf $S
 ls -la $OUT/${NAME}_data.tar
-t=$(date +%s); rclone copy $OUT/${NAME}_data.tar gd:work/train/ --drive-chunk-size 128M --transfers 1 -q 2>&1 | grep -v client_id || true
-r=$(rclone lsl gd:work/train/${NAME}_data.tar 2>/dev/null | grep -v client_id | awk '{print $1}'); l=$(stat -c %s $OUT/${NAME}_data.tar)
+t=$(date +%s); rclone copy $OUT/${NAME}_data.tar ${GD:-gd:}work/train/ --drive-chunk-size 128M --transfers 1 -q 2>&1 | grep -v client_id || true
+r=$(rclone lsl ${GD:-gd:}work/train/${NAME}_data.tar 2>/dev/null | grep -v client_id | awk '{print $1}'); l=$(stat -c %s $OUT/${NAME}_data.tar)
 echo "upload $(( $(date +%s)-t ))s, local $l drive $r"
-[ "$r" = "$l" ] && rm -f $OUT/${NAME}_data.tar && echo "PACK_OK gd:work/train/${NAME}_data.tar"
+[ "$r" = "$l" ] && rm -f $OUT/${NAME}_data.tar && echo "PACK_OK ${GD:-gd:}work/train/${NAME}_data.tar"
